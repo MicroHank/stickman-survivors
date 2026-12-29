@@ -1,0 +1,16 @@
+{
+  "name": "stickman-survivors",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "《火柴人倖存者》— 大地圖、鏡頭跟隨、武器冷卻與不定時 Boss 的手繪風倖存者網頁遊戲",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0"
+  }
+}

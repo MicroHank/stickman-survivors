@@ -1,0 +1,100 @@
+import type { StageId, StageMeta } from '../types';
+
+export const STAGES: readonly StageMeta[] = [
+  {
+    id: 'notebook',
+    name: '數學方格本',
+    icon: '📓',
+    subtitle: '入門戰場，在咖啡漬與方格紙上熱身！',
+    difficulty: 1,
+    durationSec: 300, // 5 minutes
+    darkTheme: false,
+    bgColor: '#fcfbf7',
+    gridColor: 'rgba(59, 130, 246, 0.14)',
+    majorGridColor: 'rgba(37, 99, 235, 0.22)',
+    borderColor: '#dc2626',
+    labelColor: 'rgba(30, 41, 59, 0.08)',
+    heroColor: '#0f172a',
+    enemyRoster: ['grunt', 'runner', 'tank', 'shooter'],
+    midBossPool: ['redGiant'],
+    finalBoss: 'redGiant',
+    clearCoinBonus: 260,
+    hpScale: 1.0,
+    speedScale: 1.0,
+    coinScale: 1.0,
+  },
+  {
+    id: 'chalkboard',
+    name: '粉筆黑板教室',
+    icon: '🖤',
+    subtitle: '放學後的黑板戰場，小心粉筆彈幕！',
+    difficulty: 2,
+    durationSec: 360, // 6 minutes
+    darkTheme: true,
+    bgColor: '#1a2f28',
+    gridColor: 'rgba(226, 232, 240, 0.08)',
+    majorGridColor: 'rgba(226, 232, 240, 0.16)',
+    borderColor: '#facc15',
+    labelColor: 'rgba(248, 250, 252, 0.08)',
+    heroColor: '#fef9c3',
+    enemyRoster: ['grunt', 'runner', 'shooter', 'tank', 'bomber'],
+    midBossPool: ['redGiant', 'inkSpinner'],
+    finalBoss: 'inkSpinner',
+    clearCoinBonus: 420,
+    hpScale: 1.28,
+    speedScale: 1.06,
+    coinScale: 1.25,
+  },
+  {
+    id: 'blueprint',
+    name: '工程藍圖戰場',
+    icon: '📐',
+    subtitle: '高密度藍圖線條，閃避精密機甲雷射！',
+    difficulty: 3,
+    durationSec: 480, // 8 minutes
+    darkTheme: true,
+    bgColor: '#0f2947',
+    gridColor: 'rgba(186, 230, 253, 0.1)',
+    majorGridColor: 'rgba(125, 211, 252, 0.22)',
+    borderColor: '#38bdf8',
+    labelColor: 'rgba(186, 230, 253, 0.09)',
+    heroColor: '#ffffff',
+    enemyRoster: ['grunt', 'runner', 'tank', 'shooter', 'bomber'],
+    midBossPool: ['inkSpinner', 'draftingMech'],
+    finalBoss: 'draftingMech',
+    clearCoinBonus: 650,
+    hpScale: 1.58,
+    speedScale: 1.12,
+    coinScale: 1.55,
+  },
+  {
+    id: 'exam',
+    name: '期末考卷地獄',
+    icon: '📝',
+    subtitle: '10 分鐘終極考驗，挑戰期末零分大魔王！',
+    difficulty: 4,
+    durationSec: 600, // 10 minutes
+    darkTheme: false,
+    bgColor: '#f8f5ec',
+    gridColor: 'rgba(220, 38, 38, 0.08)',
+    majorGridColor: 'rgba(185, 28, 28, 0.15)',
+    borderColor: '#991b1b',
+    labelColor: 'rgba(185, 28, 28, 0.09)',
+    heroColor: '#0f172a',
+    enemyRoster: ['grunt', 'runner', 'tank', 'shooter', 'bomber'],
+    midBossPool: ['redGiant', 'inkSpinner', 'draftingMech'],
+    finalBoss: 'examOverlord',
+    clearCoinBonus: 1000,
+    hpScale: 1.9,
+    speedScale: 1.18,
+    coinScale: 2.0,
+  },
+];
+
+export const STAGE_MAP: Record<StageId, StageMeta> = STAGES.reduce(
+  (acc, s) => {
+    acc[s.id] = s;
+    return acc;
+  },
+  {} as Record<StageId, StageMeta>
+);
