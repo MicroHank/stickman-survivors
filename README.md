@@ -40,12 +40,3 @@
 - 厚磅素描紙（最大 HP）、2B 濃黑筆芯（傷害）、雙倍速馬達（冷卻）、輕量運動鞋（移速）、鐵皮鉛筆盒（減傷）、立可帶修補（自動回血）、強力磁鐵條（拾取範圍）、獎學金存摺（金幣＋經驗倍率）。
 - 商店底部隨時提供 **「♻️ 重配點數（100% 退回金幣）」** 與 **「🗑️ 全部重置存檔」**（附二次確認，不會誤按）。
 
-## 🛠️ 本機開發與 GitHub Pages 部署
-
-```bash
-npm install     # Windows PowerShell 請改用 npm.cmd
-npm run dev
-npm run build
-```
-
-推送到 GitHub 後於 **Settings → Pages → Build and deployment → Source** 選擇 **GitHub Actions** 即可自動部署！
