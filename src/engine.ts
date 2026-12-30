@@ -110,10 +110,7 @@ export class SurvivorEngine {
   private camY = 0;
   private shakeTimer = 0;
   private shakeAmp = 0;
-  private hitStopTimer = 0;
-  private hitStopCooldown = 0;
-  private punchX = 0;
-  private punchY = 0;
+  private lastEscalatedMinute = 0;
   private meleeSwingTimer = 0;
   private meleeSwingAngle = 0;
   private meleeSwingKind: 'woodensword' | 'scissors' | 'chalkhammer' | null = null;
@@ -268,6 +265,11 @@ export class SurvivorEngine {
       dashMaxCooldown: 3.2,
       dashVx: 0,
       dashVy: 0,
+      jumpZ: 0,
+      jumpVz: 0,
+      jumpCooldown: 0,
+      jumpMaxCooldown: 1.1,
+      jumpSquash: 0,
     };
   }
 
@@ -408,10 +410,7 @@ export class SurvivorEngine {
     this.impacts = [];
     this.slamEffects = [];
     this.beams = [];
-    this.hitStopTimer = 0;
-    this.hitStopCooldown = 0;
-    this.punchX = 0;
-    this.punchY = 0;
+    this.lastEscalatedMinute = 0;
     this.meleeSwingTimer = 0;
     this.meleeSwingKind = null;
     this.meleeSwingDir = 1;
@@ -498,9 +497,6 @@ export class SurvivorEngine {
     this.joystick.active = false;
     this.campusEvent = null;
     this.achievementToast = null;
-    this.hitStopTimer = 0;
-    this.punchX = 0;
-    this.punchY = 0;
     this.meleeSwingTimer = 0;
     this.meleeSwingKind = null;
     this.meleeHitFlash = 0;
@@ -547,6 +543,27 @@ export class SurvivorEngine {
       this.stage.darkTheme ? '#e2e8f0' : '#64748b',
       10,
       165
+    );
+    this.emitHud();
+  }
+
+  public triggerJump(): void {
+    this.audio.unlock();
+    if (this.phase !== 'playing' || this.player.jumpZ > 0 || this.player.jumpCooldown > 0) return;
+    this.player.jumpVz = 490;
+    this.player.jumpZ = 1;
+    const athleteMult = this.characterId === 'athlete' ? 0.75 : 1;
+    this.player.jumpMaxCooldown = Math.max(0.55, 1.1 * athleteMult * this.getCooldownMult());
+    this.player.jumpCooldown = this.player.jumpMaxCooldown;
+    this.player.jumpSquash = -0.38;
+    this.audio.play('jump');
+    this.spawnImpact('ring', this.player.x, this.player.y + 18, 0, 32, 'rgba(255,255,255,0.85)', 0.22);
+    this.spawnParticles(
+      this.player.x,
+      this.player.y + 16,
+      this.stage.darkTheme ? '#e2e8f0' : '#94a3b8',
+      9,
+      135
     );
     this.emitHud();
   }
@@ -765,6 +782,13 @@ export class SurvivorEngine {
       this.triggerDash();
       return;
     }
+    if (
+      (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyJ' || code === 'KeyK') &&
+      this.phase === 'playing'
+    ) {
+      this.triggerJump();
+      return;
+    }
     if ((code === 'Escape' || code === 'KeyP') && (this.phase === 'playing' || this.phase === 'paused')) {
       this.togglePause();
       return;
@@ -851,17 +875,6 @@ export class SurvivorEngine {
   private addShake(amp: number, duration: number): void {
     this.shakeAmp = Math.max(this.shakeAmp, amp);
     this.shakeTimer = Math.max(this.shakeTimer, duration);
-  }
-
-  private addHitStop(duration: number): void {
-    if (this.hitStopCooldown > 0) return;
-    this.hitStopTimer = Math.max(this.hitStopTimer, Math.min(0.048, duration));
-    this.hitStopCooldown = 0.15;
-  }
-
-  private addCameraPunch(angle: number, strength: number): void {
-    this.punchX = clamp(this.punchX + Math.cos(angle) * strength, -18, 18);
-    this.punchY = clamp(this.punchY + Math.sin(angle) * strength, -18, 18);
   }
 
   private spawnImpact(
@@ -970,7 +983,7 @@ export class SurvivorEngine {
   private spawnRegularEnemy(forcedKind?: EnemyKind, posOverride?: { x: number; y: number }): void {
     const normalCount = this.enemies.reduce((n, e) => n + (e.isBoss ? 0 : 1), 0);
     const mins = this.elapsed / 60;
-    const maxNormal = Math.min(260, Math.round(90 + mins * 28));
+    const maxNormal = Math.min(300, Math.round(95 + mins * 35));
     if (normalCount >= maxNormal) return;
 
     const roster = this.stage.enemyRoster;
@@ -988,8 +1001,8 @@ export class SurvivorEngine {
     }
 
     const meta = ENEMY_MAP[kind];
-    const endlessExtra = this.stage.isEndless && mins > 5 ? (mins - 5) * (mins - 5) * 0.18 : 0;
-    const timeHpScale = 1 + mins * 0.45 + mins * mins * 0.14 + endlessExtra;
+    const endlessExtra = this.stage.isEndless && mins > 5 ? (mins - 5) * (mins - 5) * 0.2 : 0;
+    const timeHpScale = 1 + mins * 0.55 + mins * mins * 0.16 + endlessExtra;
     const pos = posOverride ?? this.getSpawnPositionAroundCamera();
 
     this.enemies.push({
@@ -1030,8 +1043,12 @@ export class SurvivorEngine {
       hopZ: 0,
       hopVz: 0,
       squash: 0,
-      hitShakeTimer: 0,
       hitTilt: 0,
+      recoilTimer: 0,
+      recoilMax: 0.34,
+      recoilDirX: 0,
+      recoilDirY: 0,
+      recoilDustTimer: 0,
     });
   }
 
@@ -1084,8 +1101,12 @@ export class SurvivorEngine {
       hopZ: 0,
       hopVz: 0,
       squash: 0,
-      hitShakeTimer: 0,
       hitTilt: 0,
+      recoilTimer: 0,
+      recoilMax: 0.34,
+      recoilDirX: 0,
+      recoilDirY: 0,
+      recoilDustTimer: 0,
     });
     this.addShake(10, 0.48);
     this.spawnFloatText(pos.x, pos.y - 54, isStageBoss ? `👑 關卡魔王降臨！` : `⚠️ 菁英 Boss`, meta.color, 26);
@@ -1348,36 +1369,50 @@ export class SurvivorEngine {
     if (sourceWeapon) {
       this.weaponDamage[sourceWeapon] = (this.weaponDamage[sourceWeapon] ?? 0) + dmg;
     }
-    enemy.hitFlash = opts?.finisher ? 0.16 : opts?.heavy ? 0.14 : opts?.wooden ? 0.12 : 0.09;
+    enemy.hitFlash = opts?.finisher ? 0.14 : opts?.heavy ? 0.12 : 0.09;
     enemy.squash = Math.min(
-      0.55,
-      Math.max(enemy.squash, opts?.finisher ? 0.5 : opts?.heavy ? 0.42 : opts?.wooden ? 0.34 : opts?.melee ? 0.28 : 0.14)
+      0.42,
+      Math.max(enemy.squash, opts?.finisher ? 0.34 : opts?.wooden ? 0.26 : opts?.melee ? 0.22 : 0.12)
     );
-    const hopV = opts?.hop ?? (opts?.heavy ? 220 : 0);
+    const hopV = opts?.hop ?? (opts?.heavy ? 180 : 0);
     if (hopV > 0) {
-      enemy.hopVz = Math.max(enemy.hopVz, hopV * (enemy.isBoss ? 0.35 : 1));
+      enemy.hopVz = Math.max(enemy.hopVz, hopV * (enemy.isBoss ? 0.3 : 0.72));
     }
-    const kbScale = enemy.isBoss ? 0.14 : 1;
-    enemy.knockX += kx * kbScale;
-    enemy.knockY += ky * kbScale;
+
+    const blowAng =
+      opts?.contactAngle ??
+      (Math.hypot(kx, ky) > 1
+        ? Math.atan2(ky, kx)
+        : Math.atan2(enemy.y - this.player.y, enemy.x - this.player.x));
+    const rx = Math.cos(blowAng);
+    const ry = Math.sin(blowAng);
+
+    // Organic rhythmic backward recoil when the monster survives!
+    if (enemy.hp > 0) {
+      const kbScale = enemy.isBoss ? 0.18 : 0.55;
+      enemy.knockX += kx * kbScale;
+      enemy.knockY += ky * kbScale;
+      enemy.recoilMax = opts?.finisher ? 0.42 : opts?.wooden || opts?.melee ? 0.34 : 0.22;
+      enemy.recoilTimer = enemy.recoilMax;
+      enemy.recoilDirX = rx;
+      enemy.recoilDirY = ry;
+      enemy.recoilDustTimer = 0;
+      enemy.hitTilt = (rx >= 0 ? 1 : -1) * (opts?.finisher ? 0.46 : opts?.wooden || opts?.melee ? 0.32 : 0.16);
+    }
 
     if (opts?.melee || opts?.heavy || opts?.wooden) {
-      const blowAng = opts?.contactAngle ?? (Math.atan2(ky, kx) || Math.random() * Math.PI * 2);
-      enemy.hitShakeTimer = opts?.finisher ? 0.18 : opts?.wooden ? 0.13 : opts?.heavy ? 0.14 : 0.08;
-      enemy.hitTilt = (Math.cos(blowAng) >= 0 ? 1 : -1) * (opts?.finisher ? 0.48 : opts?.wooden ? 0.34 : 0.24);
-      const cx = enemy.x - Math.cos(blowAng) * enemy.radius * 0.45;
-      const cy = enemy.y - enemy.hopZ - Math.sin(blowAng) * enemy.radius * 0.45;
+      const cx = enemy.x - rx * enemy.radius * 0.45;
+      const cy = enemy.y - enemy.hopZ - ry * enemy.radius * 0.45;
 
       if (opts?.wooden) {
         this.audio.play(opts.finisher ? 'woodFinisher' : 'woodHitSword');
-        // Contact impact bloom flash + razor cut scar + directional splinter spray!
-        this.spawnImpact('flash', cx, cy, 0, opts.finisher ? 38 : 26, opts.finisher ? '#fef08a' : '#fff7ed', 0.095);
+        this.spawnImpact('flash', cx, cy, 0, opts.finisher ? 34 : 24, opts.finisher ? '#fef08a' : '#fff7ed', 0.095);
         this.spawnImpact(
           'cut',
           enemy.x,
           enemy.y - enemy.hopZ,
           blowAng + (opts.finisher ? 0.35 : -0.45),
-          opts.finisher ? 52 : 34,
+          opts.finisher ? 48 : 32,
           opts.finisher ? '#f59e0b' : '#ffffff',
           0.19
         );
@@ -1386,24 +1421,17 @@ export class SurvivorEngine {
           cx,
           cy,
           Math.random() * Math.PI,
-          opts.finisher ? 26 : 16,
+          opts.finisher ? 22 : 15,
           opts.finisher ? '#f97316' : '#fef08a',
           0.18
         );
-        this.spawnDirectionalParticles(enemy.x, enemy.y - enemy.hopZ, blowAng, 0.9, '#fef08a', opts.finisher ? 8 : 5, opts.finisher ? 290 : 210);
-        this.spawnDirectionalParticles(enemy.x, enemy.y - enemy.hopZ, blowAng, 1.15, '#d97706', opts.finisher ? 5 : 3, 185);
-        this.spawnDirectionalParticles(enemy.x, enemy.y + 14, blowAng + Math.PI, 1.1, 'rgba(226,232,240,0.9)', 3, 95);
-        if (!enemy.isBoss) {
-          enemy.stunTimer = Math.max(enemy.stunTimer, opts.finisher ? 0.36 : 0.18);
-        }
-        this.addHitStop(opts.finisher ? 0.046 : 0.026);
+        this.spawnDirectionalParticles(enemy.x, enemy.y - enemy.hopZ, blowAng, 0.9, '#fef08a', opts.finisher ? 7 : 4, opts.finisher ? 260 : 195);
+        this.spawnDirectionalParticles(enemy.x, enemy.y - enemy.hopZ, blowAng, 1.15, '#d97706', opts.finisher ? 4 : 3, 170);
+        this.spawnDirectionalParticles(enemy.x, enemy.y + 14, blowAng + Math.PI, 1.1, 'rgba(226,232,240,0.9)', 3, 90);
       } else {
         this.audio.play('meleeHit');
-        this.spawnImpact('cross', enemy.x, enemy.y - enemy.hopZ, blowAng, opts?.heavy ? 24 : 16, opts?.heavy ? '#fef08a' : '#ffffff', 0.16);
-        this.spawnImpact('spark', enemy.x, enemy.y - enemy.hopZ, Math.random() * Math.PI, opts?.heavy ? 20 : 13, opts?.heavy ? '#f59e0b' : '#fb7185', 0.18);
-        if (opts?.heavy) {
-          this.addHitStop(0.032);
-        }
+        this.spawnImpact('cross', enemy.x, enemy.y - enemy.hopZ, blowAng, opts?.heavy ? 22 : 15, opts?.heavy ? '#fef08a' : '#ffffff', 0.16);
+        this.spawnImpact('spark', enemy.x, enemy.y - enemy.hopZ, Math.random() * Math.PI, opts?.heavy ? 18 : 12, opts?.heavy ? '#f59e0b' : '#fb7185', 0.18);
       }
     } else {
       this.audio.play('hit');
@@ -1479,9 +1507,6 @@ export class SurvivorEngine {
     this.phase = victory ? 'victory' : 'gameover';
     this.shakeTimer = 0;
     this.shakeAmp = 0;
-    this.hitStopTimer = 0;
-    this.punchX = 0;
-    this.punchY = 0;
     this.meleeSwingTimer = 0;
     this.meleeSwingKind = null;
     this.meleeHitFlash = 0;
@@ -1778,10 +1803,6 @@ export class SurvivorEngine {
 
       if (hitCount > 0) {
         this.meleeHitFlash = 0.13;
-        this.addCameraPunch(baseAngle, isFinisher ? 13 : 7.5);
-        if (isFinisher) {
-          this.addShake(6, 0.18);
-        }
       }
 
       if (isFinisher && (slot.level >= 4 || slot.evolved)) {
@@ -1866,7 +1887,6 @@ export class SurvivorEngine {
       this.meleeSwingTimer = 0.24;
       this.meleeSwingAngle = baseAngle;
       this.meleeSwingKind = 'scissors';
-      this.addCameraPunch(baseAngle, slot.evolved ? 9 : 6);
       this.audio.play('scissor');
       for (const dir of dirs) {
         this.slashEffects.push({
@@ -1925,8 +1945,6 @@ export class SurvivorEngine {
       this.meleeSwingAngle = baseAngle;
       this.meleeSwingKind = 'chalkhammer';
       this.audio.play('hammerSlam');
-      this.addCameraPunch(baseAngle, 11);
-      this.addShake(slot.evolved ? 8 : 5, 0.22);
 
       for (let k = 0; k < s.count; k++) {
         const dist = 68 + k * 54;
@@ -2440,17 +2458,20 @@ export class SurvivorEngine {
 
     if (this.phase !== 'playing') return;
 
-    if (this.hitStopCooldown > 0) this.hitStopCooldown = Math.max(0, this.hitStopCooldown - dt);
-    if (this.hitStopTimer > 0) {
-      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
-      return;
-    }
-
     this.elapsed += dt;
-    this.punchX *= Math.pow(0.0008, dt);
-    this.punchY *= Math.pow(0.0008, dt);
-    if (Math.abs(this.punchX) < 0.15) this.punchX = 0;
-    if (Math.abs(this.punchY) < 0.15) this.punchY = 0;
+    const curMin = Math.floor(this.elapsed / 60);
+    if (curMin > this.lastEscalatedMinute) {
+      this.lastEscalatedMinute = curMin;
+      this.spawnFloatText(
+        this.player.x,
+        this.player.y - 54,
+        `⚠️ 第 ${curMin} 分鐘：怪物數量＆血量提升！`,
+        '#f97316',
+        22
+      );
+      const burst = Math.min(10, 3 + curMin);
+      for (let b = 0; b < burst; b++) this.spawnRegularEnemy();
+    }
     this.playerLungeX *= Math.pow(0.0004, dt);
     this.playerLungeY *= Math.pow(0.0004, dt);
     if (Math.abs(this.playerLungeX) < 0.1) this.playerLungeX = 0;
@@ -2537,7 +2558,60 @@ export class SurvivorEngine {
         this.audio.play('dashReady');
       }
     }
+    if (this.player.jumpCooldown > 0) {
+      this.player.jumpCooldown = Math.max(0, this.player.jumpCooldown - dt);
+    }
+    if (Math.abs(this.player.jumpSquash) > 0.01) {
+      this.player.jumpSquash *= Math.pow(0.0005, dt);
+    } else {
+      this.player.jumpSquash = 0;
+    }
+    if (this.player.jumpZ > 0 || this.player.jumpVz !== 0) {
+      this.player.jumpVz -= 1320 * dt;
+      this.player.jumpZ += this.player.jumpVz * dt;
+      if (this.player.jumpVz > 120 && Math.random() < 0.35) {
+        this.particles.push({
+          x: this.player.x + randomRange(-8, 8),
+          y: this.player.y + 12 - this.player.jumpZ * 0.4,
+          vx: -this.player.vx * 0.15,
+          vy: 50,
+          size: 2.5 + Math.random() * 2,
+          color: this.stage.darkTheme ? 'rgba(226,232,240,0.65)' : 'rgba(148,163,184,0.55)',
+          life: 0.2,
+          maxLife: 0.2,
+        });
+      }
+      if (this.player.jumpZ <= 0) {
+        this.player.jumpZ = 0;
+        this.player.jumpVz = 0;
+        this.player.jumpSquash = 0.44;
+        this.audio.play('land');
+        this.spawnImpact('ring', this.player.x, this.player.y + 18, 0, 44, 'rgba(255,255,255,0.8)', 0.24);
+        this.spawnParticles(
+          this.player.x,
+          this.player.y + 18,
+          this.stage.darkTheme ? '#cbd5e1' : '#94a3b8',
+          10,
+          145
+        );
+        // Gentle landing breeze recoils very close small enemies!
+        for (const e of this.enemies) {
+          if (e.isBoss) continue;
+          const dx = e.x - this.player.x;
+          const dy = e.y - this.player.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          if (dist <= 76) {
+            e.recoilMax = 0.3;
+            e.recoilTimer = 0.3;
+            e.recoilDirX = dx / dist;
+            e.recoilDirY = dy / dist;
+            e.hitTilt = (dx >= 0 ? 1 : -1) * 0.28;
+          }
+        }
+      }
+    }
 
+    const airBoost = this.player.jumpZ > 0 ? 1.18 : 1;
     if (this.player.dashTimer > 0) {
       this.player.dashTimer = Math.max(0, this.player.dashTimer - dt);
       this.player.vx = this.player.dashVx;
@@ -2566,8 +2640,8 @@ export class SurvivorEngine {
         }
       }
     } else {
-      this.player.vx = ix * spd;
-      this.player.vy = iy * spd;
+      this.player.vx = ix * spd * airBoost;
+      this.player.vy = iy * spd * airBoost;
     }
     this.player.x = clamp(this.player.x + this.player.vx * dt, 24, WORLD_W - 24);
     this.player.y = clamp(this.player.y + this.player.vy * dt, 24, WORLD_H - 24);
@@ -2632,7 +2706,7 @@ export class SurvivorEngine {
           }
         }
       }
-    } else {
+    } else if (this.player.jumpZ <= 14) {
       for (const ob of this.obstacles) {
         if (!ob.solid) continue;
         const res = this.resolveCircleDesk(this.player.x, this.player.y, this.player.radius, ob);
@@ -2769,7 +2843,7 @@ export class SurvivorEngine {
       hz.tickTimer -= dt;
       if (hz.tickTimer <= 0) {
         hz.tickTimer = 0.42;
-        if (hz.hurtsPlayer && Math.hypot(this.player.x - hz.x, this.player.y - hz.y) <= hz.radius) {
+        if (hz.hurtsPlayer && this.player.jumpZ <= 18 && Math.hypot(this.player.x - hz.x, this.player.y - hz.y) <= hz.radius) {
           this.hurtPlayer(hz.damage);
         }
         for (const e of [...this.enemies]) {
@@ -2860,7 +2934,7 @@ export class SurvivorEngine {
                 this.damageEnemy(e, 240 * dt, sw.vx * 0.6, 0);
               }
             }
-            if (!sw.hitPlayer && Math.abs(this.player.x - sw.x) < sw.w * 0.5 && Math.abs(this.player.y - sw.y) < sw.h * 0.5) {
+            if (!sw.hitPlayer && this.player.jumpZ <= 18 && Math.abs(this.player.x - sw.x) < sw.w * 0.5 && Math.abs(this.player.y - sw.y) < sw.h * 0.5) {
               sw.hitPlayer = true;
               this.hurtPlayer(20);
             }
@@ -2957,13 +3031,13 @@ export class SurvivorEngine {
       }
     }
 
-    // Regular enemy spawning (scales steadily with elapsed minutes; faster during Bell Rush!)
+    // Regular enemy spawning (scales strongly every minute; faster during Bell Rush!)
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       const mins = this.elapsed / 60;
       const progress = Math.min(1, this.elapsed / this.stage.durationSec);
       const isBell = this.campusEvent?.kind === 'bellRush';
-      const baseBatch = Math.min(9, 1 + Math.floor(mins * 0.85) + (progress > 0.5 ? 1 : 0));
+      const baseBatch = Math.min(11, 1 + Math.floor(mins * 1.15) + (progress > 0.5 ? 1 : 0));
       const batch =
         this.finalBossSpawned && !this.stage.isEndless
           ? 2
@@ -2971,8 +3045,8 @@ export class SurvivorEngine {
       for (let i = 0; i < batch; i++) this.spawnRegularEnemy();
       this.spawnTimer =
         this.finalBossSpawned && !this.stage.isEndless
-          ? 1.6
-          : Math.max(0.24, (1.28 - mins * 0.11 - this.stage.difficulty * 0.06) * (isBell ? 0.65 : 1));
+          ? 1.5
+          : Math.max(0.22, (1.22 - mins * 0.12 - this.stage.difficulty * 0.05) * (isBell ? 0.65 : 1));
     }
 
     // Stage Final Boss & Irregular Mid-Boss Spawner (Endless loops bosses forever!)
@@ -3305,6 +3379,35 @@ export class SurvivorEngine {
 
       e.knockX *= Math.pow(0.02, dt);
       e.knockY *= Math.pow(0.02, dt);
+      if (e.recoilTimer > 0) {
+        e.recoilTimer = Math.max(0, e.recoilTimer - dt);
+        const p = 1 - e.recoilTimer / Math.max(0.01, e.recoilMax);
+        const ease = Math.pow(1 - p, 1.55);
+        const cadence = 0.72 + 0.28 * Math.abs(Math.sin(p * Math.PI * 2));
+        const rSpeed = (e.isBoss ? 52 : 250) * ease * cadence;
+        e.x += e.recoilDirX * rSpeed * dt;
+        e.y += e.recoilDirY * rSpeed * dt;
+        // Reverse-step stumble leg rhythm while recoiling backward!
+        e.animPhase -= dt * 16;
+        if (p < 0.65) {
+          e.recoilDustTimer -= dt;
+          if (e.recoilDustTimer <= 0) {
+            e.recoilDustTimer = 0.09;
+            this.particles.push({
+              x: e.x + randomRange(-6, 6),
+              y: e.y + 16,
+              vx: e.recoilDirX * 26,
+              vy: -14,
+              size: 2.5 + Math.random() * 2,
+              color: this.stage.darkTheme ? 'rgba(226,232,240,0.6)' : 'rgba(148,163,184,0.55)',
+              life: 0.22,
+              maxLife: 0.22,
+            });
+          }
+        }
+      } else {
+        e.animPhase += dt * ((e.speed * moveMult) / 14);
+      }
       if (e.hopZ > 0 || e.hopVz !== 0) {
         e.hopVz -= 980 * dt;
         e.hopZ += e.hopVz * dt;
@@ -3314,8 +3417,7 @@ export class SurvivorEngine {
         }
       }
       if (e.squash > 0) e.squash = Math.max(0, e.squash - dt * 2.8);
-      if (e.hitShakeTimer > 0) e.hitShakeTimer = Math.max(0, e.hitShakeTimer - dt);
-      e.hitTilt *= Math.pow(0.001, dt);
+      e.hitTilt *= Math.pow(0.004, dt);
       if (Math.abs(e.hitTilt) < 0.01) e.hitTilt = 0;
       // Smooth slide around solid obstacles
       for (const dk of this.obstacles) {
@@ -3329,7 +3431,6 @@ export class SurvivorEngine {
       e.x = clamp(e.x, 24, WORLD_W - 24);
       e.y = clamp(e.y, 24, WORLD_H - 24);
       e.facing = dx >= 0 ? 1 : -1;
-      e.animPhase += dt * ((e.speed * moveMult) / 14);
 
       if (i > 0 && !e.isBoss) {
         const other = this.enemies[i - 1];
@@ -3344,7 +3445,7 @@ export class SurvivorEngine {
         }
       }
 
-      if (d < e.radius + this.player.radius - 2) {
+      if (this.player.jumpZ <= 18 && d < e.radius + this.player.radius - 2) {
         this.hurtPlayer(e.damage);
       }
     }
@@ -3629,7 +3730,7 @@ export class SurvivorEngine {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.life -= dt;
-      if (Math.hypot(b.x - this.player.x, b.y - this.player.y) <= b.radius + this.player.radius - 2) {
+      if (this.player.jumpZ <= 18 && Math.hypot(b.x - this.player.x, b.y - this.player.y) <= b.radius + this.player.radius - 2) {
         this.hurtPlayer(b.damage);
         this.enemyBullets.splice(i, 1);
         continue;
@@ -3821,6 +3922,11 @@ export class SurvivorEngine {
         maxCooldown: this.player.dashMaxCooldown,
         active: this.player.dashTimer > 0,
       },
+      jump: {
+        cooldown: this.player.jumpCooldown,
+        maxCooldown: this.player.jumpMaxCooldown,
+        airborne: this.player.jumpZ > 0,
+      },
       muted: this.audio.isMuted(),
       bgmMuted: this.audio.isBgmMuted(),
     };
@@ -3834,12 +3940,8 @@ export class SurvivorEngine {
     this.update(dt);
 
     const canShake = this.phase === 'playing' && this.shakeTimer > 0;
-    const shakeX =
-      (canShake ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0) +
-      (this.phase === 'playing' ? this.punchX : 0);
-    const shakeY =
-      (canShake ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0) +
-      (this.phase === 'playing' ? this.punchY : 0);
+    const shakeX = canShake ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0;
+    const shakeY = canShake ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0;
 
     renderGameFrame(this.g, this.screenW, this.screenH, {
       stage: this.stage,

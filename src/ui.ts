@@ -48,6 +48,9 @@ export class GameUI {
   private dashBtn!: HTMLButtonElement;
   private dashOverlay!: HTMLElement;
   private dashLabel!: HTMLElement;
+  private jumpBtn!: HTMLButtonElement;
+  private jumpOverlay!: HTMLElement;
+  private jumpLabel!: HTMLElement;
   private modalLayer!: HTMLElement;
   private weaponSlotKey = '';
   private passiveKey = '';
@@ -97,6 +100,12 @@ export class GameUI {
       </div>
       <div class="hud-ach-toast" hidden></div>
       <div class="hud-weapon-dock"></div>
+      <button type="button" class="hud-jump-btn ready" aria-label="跳躍技能">
+        <div class="jump-cd-overlay"></div>
+        <span class="dash-icon">🦘</span>
+        <span class="dash-label">跳躍</span>
+        <span class="dash-key">SHIFT</span>
+      </button>
       <button type="button" class="hud-dash-btn ready" aria-label="滑行技能">
         <div class="dash-cd-overlay"></div>
         <span class="dash-icon">💨</span>
@@ -127,6 +136,15 @@ export class GameUI {
     this.dashBtn = this.hudLayer.querySelector('.hud-dash-btn')!;
     this.dashOverlay = this.hudLayer.querySelector('.dash-cd-overlay')!;
     this.dashLabel = this.hudLayer.querySelector('.dash-label')!;
+    this.jumpBtn = this.hudLayer.querySelector('.hud-jump-btn')!;
+    this.jumpOverlay = this.hudLayer.querySelector('.jump-cd-overlay')!;
+    this.jumpLabel = this.jumpBtn.querySelector('.dash-label')!;
+
+    this.jumpBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine.triggerJump();
+    });
 
     this.dashBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -288,6 +306,22 @@ export class GameUI {
         this.dashOverlay.style.height = '0%';
         this.dashLabel.textContent = '滑行';
       }
+
+      const j = snap.jump;
+      this.jumpBtn.classList.toggle('dashing', j.airborne);
+      this.jumpBtn.classList.toggle('ready', !j.airborne && j.cooldown <= 0.05);
+      this.jumpBtn.classList.toggle('cooling', !j.airborne && j.cooldown > 0.05);
+      if (j.airborne) {
+        this.jumpOverlay.style.height = '0%';
+        this.jumpLabel.textContent = '跳躍中';
+      } else if (j.cooldown > 0.05) {
+        const pct = Math.min(100, (j.cooldown / Math.max(0.1, j.maxCooldown)) * 100);
+        this.jumpOverlay.style.height = `${pct.toFixed(0)}%`;
+        this.jumpLabel.textContent = `${j.cooldown.toFixed(1)}s`;
+      } else {
+        this.jumpOverlay.style.height = '0%';
+        this.jumpLabel.textContent = '跳躍';
+      }
     }
 
     if (snap.phase !== this.lastPhase) {
@@ -398,7 +432,7 @@ export class GameUI {
       <div class="section-label">選擇關卡（含 2 大新關卡＋無盡補習班地獄）</div>
       <div class="stage-grid">${stagesHtml}</div>
       <button type="button" class="primary-btn start-btn">🚀 開始挑戰</button>
-      <div class="controls-tip">⌨️ WASD / 方向鍵 · Space 滑行 · 📱 左下搖桿 / 右下滑行 · ⏸ Esc 暫停</div>
+      <div class="controls-tip">⌨️ WASD / 方向鍵 · Space 滑行 · Shift 跳躍 · 📱 左下搖桿 / 右下雙鈕 · ⏸ Esc 暫停</div>
     `;
 
     card.querySelector('.bgm-toggle-btn')!.addEventListener('click', (e) => {

@@ -303,6 +303,11 @@ export interface PlayerState {
   dashMaxCooldown: number;
   dashVx: number;
   dashVy: number;
+  jumpZ: number;
+  jumpVz: number;
+  jumpCooldown: number;
+  jumpMaxCooldown: number;
+  jumpSquash: number;
 }
 
 export interface DashGhost {
@@ -354,8 +359,12 @@ export interface Enemy {
   hopZ: number;
   hopVz: number;
   squash: number;
-  hitShakeTimer: number;
   hitTilt: number;
+  recoilTimer: number;
+  recoilMax: number;
+  recoilDirX: number;
+  recoilDirY: number;
+  recoilDustTimer: number;
 }
 
 export type ObstacleKind =
@@ -780,6 +789,11 @@ export interface HudSnapshot {
     cooldown: number;
     maxCooldown: number;
     active: boolean;
+  };
+  jump: {
+    cooldown: number;
+    maxCooldown: number;
+    airborne: boolean;
   };
   muted: boolean;
   bgmMuted: boolean;

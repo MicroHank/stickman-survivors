@@ -376,19 +376,24 @@ function drawStickmanFigure(
     woodenSwordEvolved?: boolean;
     swordAimAngle?: number;
     meleeHitFlash?: boolean;
-    hitShake?: number;
     hitTilt?: number;
+    recoilProg?: number;
+    airborne?: boolean;
+    jumpVz?: number;
+    jumpSquash?: number;
     skipShadow?: boolean;
   } = {}
 ): void {
   const stroke = opts.flash ? '#fef08a' : opts.slowed ? '#38bdf8' : color;
   const swing = isMoving ? Math.sin(animPhase) * 0.68 : 0.12;
   const armSwing = isMoving ? Math.sin(animPhase + Math.PI) * 0.62 : 0.22;
-  const bob = isMoving ? Math.abs(Math.sin(animPhase)) * 2.8 : Math.sin(animPhase * 0.6) * 1.1;
+  const recoilBob = opts.recoilProg !== undefined ? Math.abs(Math.sin(opts.recoilProg * Math.PI * 2)) * 3.2 : 0;
+  const bob = opts.airborne ? 0 : (isMoving ? Math.abs(Math.sin(animPhase)) * 2.8 : Math.sin(animPhase * 0.6) * 1.1) + recoilBob;
   const hopZ = opts.hopZ ?? 0;
   const sq = opts.squash ?? 0;
-  const sx = 1 + sq * 0.46;
-  const sy = 1 - sq * 0.34;
+  const jSq = opts.jumpSquash ?? 0;
+  const sx = 1 + sq * 0.42 + jSq * 0.55;
+  const sy = 1 - sq * 0.32 - jSq * 0.45;
   const f = opts.facing ?? 1;
 
   // Anchored 2.5D contact shadow + directional cast shadow on floor
@@ -411,10 +416,13 @@ function drawStickmanFigure(
   }
 
   g.save();
-  // Pivot from feet so squash-and-stretch, hit tilt, and impact tremble stay grounded!
+  // Pivot from feet so squash-and-stretch, hit tilt, and air-leap lean stay grounded!
   const footY = y + 20 * scale;
-  g.translate(x + (opts.hitShake ?? 0), footY - bob * scale - hopZ);
-  if (opts.hitTilt) {
+  g.translate(x, footY - bob * scale - hopZ);
+  if (opts.airborne) {
+    const airLean = Math.max(-0.28, Math.min(0.28, -(opts.jumpVz ?? 0) / 1450)) * f;
+    g.rotate(airLean);
+  } else if (opts.hitTilt) {
     g.rotate(opts.hitTilt);
   }
   g.scale(scale * sx, scale * sy);
@@ -845,12 +853,29 @@ function drawStickmanFigure(
     g.fill();
   }
 
-  // Legs
+  // Legs (dynamic tucked leap in mid-air / rhythmic stumble on backward recoil / normal stride)
   g.beginPath();
-  g.moveTo(0, 7);
-  g.lineTo(Math.sin(swing) * 11, 20);
-  g.moveTo(0, 7);
-  g.lineTo(-Math.sin(swing) * 11, 20);
+  if (opts.airborne) {
+    // Front knee tucked forward-up, back leg trailing dynamically!
+    g.moveTo(0, 7);
+    g.lineTo(8 * f, 12);
+    g.lineTo(4 * f, 19);
+    g.moveTo(0, 7);
+    g.lineTo(-9 * f, 14);
+    g.lineTo(-14 * f, 18);
+  } else if (opts.recoilProg !== undefined) {
+    const step = Math.sin(opts.recoilProg * Math.PI * 2);
+    // Braced front foot + stumbling rear foot catching balance
+    g.moveTo(0, 7);
+    g.lineTo((7 + step * 3) * f, 19);
+    g.moveTo(0, 7);
+    g.lineTo((-9 - step * 3) * f, 18.5);
+  } else {
+    g.moveTo(0, 7);
+    g.lineTo(Math.sin(swing) * 11, 20);
+    g.moveTo(0, 7);
+    g.lineTo(-Math.sin(swing) * 11, 20);
+  }
   g.stroke();
 
   // Eyes
@@ -1657,8 +1682,8 @@ export function renderGameFrame(
             isBomber: e.kind === 'bomber',
             hopZ: e.hopZ,
             squash: e.squash,
-            hitShake: e.hitShakeTimer > 0 ? Math.sin(state.time * 95 + e.id) * 4.5 : 0,
             hitTilt: e.hitTilt,
+            recoilProg: e.recoilTimer > 0 ? 1 - e.recoilTimer / Math.max(0.01, e.recoilMax) : undefined,
           }
         );
 
@@ -1690,9 +1715,9 @@ export function renderGameFrame(
     });
   }
 
-  // Player in depth sort (lifts above desks when vaulting!)
+  // Player in depth sort (lifts above desks when vaulting or jumping!)
   depthItems.push({
-    sortY: player.y + (state.vaultingDesk ? 48 : 20),
+    sortY: player.y + (player.jumpZ > 14 ? 52 : state.vaultingDesk ? 48 : 20),
     draw: () => {
       const moving = Math.hypot(player.vx, player.vy) > 10;
       const blink = player.invulnTimer > 0 && player.dashTimer <= 0 && Math.floor(state.time * 18) % 2 === 0;
@@ -1706,6 +1731,21 @@ export function renderGameFrame(
       const swingProg = state.meleeSwingTimer > 0 ? 1 - Math.max(0, state.meleeSwingTimer / swingDur) : undefined;
       const px = player.x + state.playerLungeX;
       const py = player.y + state.playerLungeY;
+
+      // Air-rush speed lines under player while jumping upward!
+      if (player.jumpZ > 6 && player.jumpVz > 60) {
+        g.save();
+        g.strokeStyle = stage.darkTheme ? 'rgba(226, 232, 240, 0.5)' : 'rgba(100, 116, 139, 0.42)';
+        g.lineWidth = 2;
+        g.lineCap = 'round';
+        for (const ox of [-10, 0, 10]) {
+          g.beginPath();
+          g.moveTo(px + ox, py + 16 - player.jumpZ);
+          g.lineTo(px + ox, py + 28 - player.jumpZ * 0.65);
+          g.stroke();
+        }
+        g.restore();
+      }
 
       g.save();
       if (state.vaultingDesk) {
@@ -1727,7 +1767,7 @@ export function renderGameFrame(
         g.strokeStyle = 'rgba(250, 204, 21, 0.72)';
         g.lineWidth = 4;
         g.beginPath();
-        g.arc(px, py, 26 + Math.sin(state.time * 16) * 4, 0, Math.PI * 2);
+        g.arc(px, py - player.jumpZ, 26 + Math.sin(state.time * 16) * 4, 0, Math.PI * 2);
         g.stroke();
         g.restore();
       }
@@ -1748,6 +1788,10 @@ export function renderGameFrame(
           characterId: state.characterId,
           isNapping: state.isNapping,
           flash: player.hurtFlash > 0,
+          hopZ: player.jumpZ,
+          airborne: player.jumpZ > 4,
+          jumpVz: player.jumpVz,
+          jumpSquash: player.jumpSquash,
           swingKind: state.meleeSwingKind,
           swingAngle: state.meleeSwingAngle,
           swingProgress: swingProg,

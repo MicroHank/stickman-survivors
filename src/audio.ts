@@ -9,6 +9,8 @@ export type SfxName =
   | 'ricochet'
   | 'dash'
   | 'dashReady'
+  | 'jump'
+  | 'land'
   | 'hit'
   | 'meleeHit'
   | 'woodSwing'
@@ -316,6 +318,14 @@ export class SoundEngine {
       case 'dashReady':
         this.tone(784, 1046.5, 0.09, 'sine', 0.065, 0);
         this.tone(1046.5, 1318.5, 0.12, 'triangle', 0.055, 0.055);
+        break;
+      case 'jump':
+        this.tone(260, 620, 0.16, 'triangle', 0.1, 0);
+        this.noiseBurst(0.11, 'bandpass', 900, 2200, 0.06, 0);
+        break;
+      case 'land':
+        this.tone(150, 58, 0.1, 'sine', 0.09, 0);
+        this.noiseBurst(0.08, 'lowpass', 720, 240, 0.065, 0);
         break;
       case 'shoot':
         if (!this.canPlay('shoot', 70)) return;
