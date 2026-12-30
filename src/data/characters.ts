@@ -7,9 +7,9 @@ export const CHARACTERS: readonly CharacterMeta[] = [
     icon: '🧑',
     cost: 0,
     color: '#ef4444',
-    starterWeapon: 'pencil',
+    starterWeapon: 'woodensword',
     tagline: '熱血均衡的標準火柴人',
-    perkDesc: '開局可自由挑選 4 把初始武器之一',
+    perkDesc: '開局可自由挑選 6 把初始武器（推薦木刀！）',
   },
   {
     id: 'athlete',

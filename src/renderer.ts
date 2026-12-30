@@ -67,7 +67,14 @@ export interface RenderState {
   vaultingDesk: boolean;
   meleeSwingTimer: number;
   meleeSwingAngle: number;
-  meleeSwingKind: 'scissors' | 'chalkhammer' | null;
+  meleeSwingKind: 'woodensword' | 'scissors' | 'chalkhammer' | null;
+  meleeSwingDir: number;
+  meleeHitFlash: number;
+  hasWoodenSword: boolean;
+  woodenSwordEvolved: boolean;
+  swordAimAngle: number;
+  playerLungeX: number;
+  playerLungeY: number;
   characterId: CharacterId;
   hatId: HatId;
   isNapping: boolean;
@@ -361,9 +368,16 @@ function drawStickmanFigure(
     isBomber?: boolean;
     hopZ?: number;
     squash?: number;
-    swingKind?: 'scissors' | 'chalkhammer' | null;
+    swingKind?: 'woodensword' | 'scissors' | 'chalkhammer' | null;
     swingAngle?: number;
     swingProgress?: number;
+    swingDir?: number;
+    hasWoodenSword?: boolean;
+    woodenSwordEvolved?: boolean;
+    swordAimAngle?: number;
+    meleeHitFlash?: boolean;
+    hitShake?: number;
+    hitTilt?: number;
     skipShadow?: boolean;
   } = {}
 ): void {
@@ -397,9 +411,12 @@ function drawStickmanFigure(
   }
 
   g.save();
-  // Pivot from feet so squash-and-stretch compresses toward the ground!
+  // Pivot from feet so squash-and-stretch, hit tilt, and impact tremble stay grounded!
   const footY = y + 20 * scale;
-  g.translate(x, footY - bob * scale - hopZ);
+  g.translate(x + (opts.hitShake ?? 0), footY - bob * scale - hopZ);
+  if (opts.hitTilt) {
+    g.rotate(opts.hitTilt);
+  }
   g.scale(scale * sx, scale * sy);
   g.translate(0, -20);
 
@@ -611,8 +628,49 @@ function drawStickmanFigure(
   g.lineTo(-Math.sin(armSwing) * 12, 6 + Math.cos(armSwing) * 4);
   g.stroke();
 
-  // Physical Held Melee Weapon during swings!
-  if (opts.swingKind && opts.swingProgress !== undefined) {
+  // Physical Held Melee Weapon (Wooden Sword always held in ready stance + dynamic swings!)
+  if (opts.swingKind === 'woodensword' && opts.swingProgress !== undefined) {
+    const t = opts.swingProgress;
+    const dir = opts.swingDir ?? 1;
+    // Fast ease-out whip sweep across the arc!
+    const ease = 1 - Math.pow(1 - t, 3);
+    const sweep = (opts.swingAngle ?? 0) + (ease - 0.5) * 2.1 * dir;
+    const flash = Boolean(opts.meleeHitFlash);
+    const evo = Boolean(opts.woodenSwordEvolved);
+    g.save();
+    g.translate(0, -1);
+    g.rotate(sweep);
+    // Wrapped handle (tsuka)
+    g.fillStyle = evo ? '#7c2d12' : '#1e293b';
+    g.fillRect(-10, -2.5, 13, 5);
+    // Round wooden guard (tsuba)
+    g.fillStyle = evo ? '#facc15' : '#78350f';
+    g.beginPath();
+    g.roundRect(2, -6, 4, 12, 2);
+    g.fill();
+    // Curved cedar wooden blade (bokken)
+    g.fillStyle = flash ? '#ffffff' : evo ? '#f97316' : '#d97706';
+    g.strokeStyle = flash ? '#fef08a' : evo ? '#fef08a' : '#78350f';
+    g.lineWidth = flash ? 2.4 : 1.7;
+    g.beginPath();
+    g.moveTo(6, -3.5);
+    g.quadraticCurveTo(28, -5.2, 46, -2.5);
+    g.lineTo(48, 0.2);
+    g.quadraticCurveTo(28, 1.5, 6, 3.2);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    // Crisp light bevel ridge along blade edge
+    g.strokeStyle = flash ? '#fef08a' : evo ? '#fef08a' : '#fde68a';
+    g.lineWidth = 1.3;
+    g.beginPath();
+    g.moveTo(8, -2.2);
+    g.quadraticCurveTo(28, -3.6, 45, -1.6);
+    g.stroke();
+    g.restore();
+    g.strokeStyle = stroke;
+    g.lineWidth = lineWidth;
+  } else if (opts.swingKind && opts.swingProgress !== undefined) {
     const t = opts.swingProgress; // 0 (start) -> 1 (end)
     g.save();
     g.translate(0, -1);
@@ -656,6 +714,39 @@ function drawStickmanFigure(
       g.fillStyle = '#2563eb';
       g.fillRect(26, -12, 6, 24);
     }
+    g.restore();
+    g.strokeStyle = stroke;
+    g.lineWidth = lineWidth;
+  } else if (opts.hasWoodenSword) {
+    // Ready stance holding the wooden sword (木刀)
+    const evo = Boolean(opts.woodenSwordEvolved);
+    const stanceAng = (opts.swordAimAngle ?? 0) - 0.55 * f;
+    g.save();
+    g.translate(4 * f, -1);
+    g.rotate(stanceAng);
+    g.fillStyle = evo ? '#7c2d12' : '#1e293b';
+    g.fillRect(-6, -2.2, 10, 4.4);
+    g.fillStyle = evo ? '#facc15' : '#78350f';
+    g.beginPath();
+    g.roundRect(3, -5, 3.5, 10, 1.5);
+    g.fill();
+    g.fillStyle = evo ? '#f97316' : '#d97706';
+    g.strokeStyle = evo ? '#fef08a' : '#78350f';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(6.5, -2.8);
+    g.quadraticCurveTo(22, -4.4, 36, -2);
+    g.lineTo(37.5, 0.2);
+    g.quadraticCurveTo(22, 1.4, 6.5, 2.8);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.strokeStyle = evo ? '#fef08a' : '#fde68a';
+    g.lineWidth = 1.1;
+    g.beginPath();
+    g.moveTo(8, -1.7);
+    g.quadraticCurveTo(22, -3, 35, -1.2);
+    g.stroke();
     g.restore();
     g.strokeStyle = stroke;
     g.lineWidth = lineWidth;
@@ -1566,6 +1657,8 @@ export function renderGameFrame(
             isBomber: e.kind === 'bomber',
             hopZ: e.hopZ,
             squash: e.squash,
+            hitShake: e.hitShakeTimer > 0 ? Math.sin(state.time * 95 + e.id) * 4.5 : 0,
+            hitTilt: e.hitTilt,
           }
         );
 
@@ -1604,37 +1697,44 @@ export function renderGameFrame(
       const moving = Math.hypot(player.vx, player.vy) > 10;
       const blink = player.invulnTimer > 0 && player.dashTimer <= 0 && Math.floor(state.time * 18) % 2 === 0;
       const isDashing = player.dashTimer > 0;
-      const swingDur = state.meleeSwingKind === 'chalkhammer' ? 0.28 : 0.24;
+      const swingDur =
+        state.meleeSwingKind === 'chalkhammer'
+          ? 0.28
+          : state.meleeSwingKind === 'woodensword'
+            ? 0.22
+            : 0.24;
       const swingProg = state.meleeSwingTimer > 0 ? 1 - Math.max(0, state.meleeSwingTimer / swingDur) : undefined;
+      const px = player.x + state.playerLungeX;
+      const py = player.y + state.playerLungeY;
 
       g.save();
       if (state.vaultingDesk) {
         g.fillStyle = 'rgba(15, 23, 42, 0.22)';
         g.beginPath();
-        g.ellipse(player.x, player.y + 24, 16, 6, 0, 0, Math.PI * 2);
+        g.ellipse(px, py + 24, 16, 6, 0, 0, Math.PI * 2);
         g.fill();
-        g.translate(player.x, player.y - 12);
+        g.translate(px, py - 12);
         g.scale(1.18, 1.18);
         g.rotate(player.facing * 0.36);
-        g.translate(-player.x, -player.y);
+        g.translate(-px, -py);
       } else if (isDashing) {
-        g.translate(player.x, player.y);
+        g.translate(px, py);
         g.rotate(player.facing * 0.34);
-        g.translate(-player.x, -player.y);
+        g.translate(-px, -py);
       }
       if (state.feverActive) {
         g.save();
         g.strokeStyle = 'rgba(250, 204, 21, 0.72)';
         g.lineWidth = 4;
         g.beginPath();
-        g.arc(player.x, player.y, 26 + Math.sin(state.time * 16) * 4, 0, Math.PI * 2);
+        g.arc(px, py, 26 + Math.sin(state.time * 16) * 4, 0, Math.PI * 2);
         g.stroke();
         g.restore();
       }
       drawStickmanFigure(
         g,
-        player.x,
-        player.y,
+        px,
+        py,
         1.05,
         isDashing ? '#0284c7' : state.feverActive ? '#f59e0b' : blink ? '#ef4444' : stage.heroColor,
         3.1,
@@ -1651,6 +1751,11 @@ export function renderGameFrame(
           swingKind: state.meleeSwingKind,
           swingAngle: state.meleeSwingAngle,
           swingProgress: swingProg,
+          swingDir: state.meleeSwingDir,
+          hasWoodenSword: state.hasWoodenSword,
+          woodenSwordEvolved: state.woodenSwordEvolved,
+          swordAimAngle: state.swordAimAngle,
+          meleeHitFlash: state.meleeHitFlash > 0,
           skipShadow: state.vaultingDesk,
         }
       );
@@ -1659,12 +1764,12 @@ export function renderGameFrame(
       if (!state.isMenu) {
         const bw = 42;
         const bh = 5;
-        const by = player.y + 28;
+        const by = py + 28;
         const ratio = Math.max(0, Math.min(1, player.hp / player.maxHp));
         g.fillStyle = stage.darkTheme ? 'rgba(255,255,255,0.28)' : 'rgba(15, 23, 42, 0.42)';
-        g.fillRect(player.x - bw / 2, by, bw, bh);
+        g.fillRect(px - bw / 2, by, bw, bh);
         g.fillStyle = ratio > 0.5 ? '#22c55e' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
-        g.fillRect(player.x - bw / 2, by, bw * ratio, bh);
+        g.fillRect(px - bw / 2, by, bw * ratio, bh);
       }
     },
   });
@@ -1836,19 +1941,44 @@ export function renderGameFrame(
 
     g.save();
     g.translate(sl.x, sl.y);
-    // Crescent blade smear body
-    g.fillStyle = sl.evolved
-      ? `rgba(250, 204, 21, ${alpha * 0.78})`
-      : `rgba(244, 63, 94, ${alpha * 0.72})`;
-    g.beginPath();
-    g.arc(0, 0, outerR, sweepStart, sweepEnd, ccw);
-    g.arc(0, 0, innerR, sweepEnd, sweepStart, !ccw);
-    g.closePath();
-    g.fill();
+    if (sl.wooden) {
+      // Rich amber-wood + ivory-white kinetic crescent slash (double-arc on 3rd-hit finisher!)
+      g.fillStyle = sl.evolved
+        ? `rgba(249, 115, 22, ${alpha * 0.85})`
+        : sl.finisher
+          ? `rgba(245, 158, 11, ${alpha * 0.88})`
+          : `rgba(217, 119, 6, ${alpha * 0.72})`;
+      g.beginPath();
+      g.arc(0, 0, outerR, sweepStart, sweepEnd, ccw);
+      g.arc(0, 0, innerR, sweepEnd, sweepStart, !ccw);
+      g.closePath();
+      g.fill();
+
+      // Secondary outer shock arc on 3rd-hit heavy finisher!
+      if (sl.finisher) {
+        g.strokeStyle = sl.evolved
+          ? `rgba(254, 240, 138, ${alpha * 0.92})`
+          : `rgba(255, 251, 235, ${alpha * 0.92})`;
+        g.lineWidth = 7 * alpha + 2;
+        g.lineCap = 'round';
+        g.beginPath();
+        g.arc(0, 0, outerR + 8 + t * 14, sweepStart, sweepEnd, ccw);
+        g.stroke();
+      }
+    } else {
+      g.fillStyle = sl.evolved
+        ? `rgba(250, 204, 21, ${alpha * 0.78})`
+        : `rgba(244, 63, 94, ${alpha * 0.72})`;
+      g.beginPath();
+      g.arc(0, 0, outerR, sweepStart, sweepEnd, ccw);
+      g.arc(0, 0, innerR, sweepEnd, sweepStart, !ccw);
+      g.closePath();
+      g.fill();
+    }
 
     // Hot white razor leading edge
     g.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
-    g.lineWidth = sl.evolved ? 6 * alpha + 2 : 4.5 * alpha + 1.5;
+    g.lineWidth = sl.finisher || sl.evolved ? 6.5 * alpha + 2 : 4.5 * alpha + 1.5;
     g.lineCap = 'round';
     g.beginPath();
     g.arc(0, 0, outerR - 1, sweepStart, sweepEnd, ccw);
@@ -1859,7 +1989,7 @@ export function renderGameFrame(
     const tipY = Math.sin(sweepEnd) * outerR;
     g.fillStyle = `rgba(255, 255, 255, ${alpha})`;
     g.beginPath();
-    g.arc(tipX, tipY, sl.evolved ? 9 * alpha : 6 * alpha, 0, Math.PI * 2);
+    g.arc(tipX, tipY, sl.finisher || sl.evolved ? 10 * alpha : 6 * alpha, 0, Math.PI * 2);
     g.fill();
     g.restore();
   }
@@ -2001,7 +2131,36 @@ export function renderGameFrame(
     g.save();
     g.translate(im.x, im.y);
     g.globalAlpha = alpha;
-    if (im.kind === 'cross') {
+    if (im.kind === 'flash') {
+      const r = im.radius * (0.65 + t * 0.65);
+      const grad = g.createRadialGradient(0, 0, 1, 0, 0, r);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.42, im.color);
+      grad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(0, 0, r, 0, Math.PI * 2);
+      g.fill();
+    } else if (im.kind === 'cut') {
+      g.rotate(im.angle);
+      const half = im.radius * (0.55 + t * 0.6);
+      const thick = Math.max(1, (1 - t) * 7.5);
+      // Outer amber/colored glow line
+      g.strokeStyle = im.color;
+      g.lineWidth = thick + 4;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(-half, 0);
+      g.lineTo(half, 0);
+      g.stroke();
+      // Razor white core scar slicing through monster!
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = thick * 0.7;
+      g.beginPath();
+      g.moveTo(-half * 0.92, 0);
+      g.lineTo(half * 0.92, 0);
+      g.stroke();
+    } else if (im.kind === 'cross') {
       g.rotate(im.angle);
       const len = im.radius * (0.7 + t * 0.7);
       g.strokeStyle = im.color;

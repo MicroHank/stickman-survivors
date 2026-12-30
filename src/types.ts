@@ -4,6 +4,7 @@ export const MAX_WEAPONS = 6;
 export const MAX_ITEM_LEVEL = 5;
 
 export type WeaponId =
+  | 'woodensword'
   | 'pencil'
   | 'eraser'
   | 'lightning'
@@ -353,6 +354,8 @@ export interface Enemy {
   hopZ: number;
   hopVz: number;
   squash: number;
+  hitShakeTimer: number;
+  hitTilt: number;
 }
 
 export type ObstacleKind =
@@ -493,10 +496,12 @@ export interface SlashFx {
   maxLife: number;
   evolved?: boolean;
   dir?: number;
+  wooden?: boolean;
+  finisher?: boolean;
 }
 
 export interface ImpactFx {
-  kind: 'spark' | 'ring' | 'cross';
+  kind: 'spark' | 'ring' | 'cross' | 'cut' | 'flash';
   x: number;
   y: number;
   angle: number;

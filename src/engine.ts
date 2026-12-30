@@ -116,7 +116,13 @@ export class SurvivorEngine {
   private punchY = 0;
   private meleeSwingTimer = 0;
   private meleeSwingAngle = 0;
-  private meleeSwingKind: 'scissors' | 'chalkhammer' | null = null;
+  private meleeSwingKind: 'woodensword' | 'scissors' | 'chalkhammer' | null = null;
+  private meleeSwingDir = 1;
+  private meleeHitFlash = 0;
+  private swordCombo = 0;
+  private swordAimAngle = 0;
+  private playerLungeX = 0;
+  private playerLungeY = 0;
   private slashFlip = 1;
 
   private keys = new Set<string>();
@@ -408,6 +414,12 @@ export class SurvivorEngine {
     this.punchY = 0;
     this.meleeSwingTimer = 0;
     this.meleeSwingKind = null;
+    this.meleeSwingDir = 1;
+    this.meleeHitFlash = 0;
+    this.swordCombo = 0;
+    this.swordAimAngle = 0;
+    this.playerLungeX = 0;
+    this.playerLungeY = 0;
     this.slashFlip = 1;
     this.lightnings = [];
     this.pickups = [];
@@ -491,6 +503,9 @@ export class SurvivorEngine {
     this.punchY = 0;
     this.meleeSwingTimer = 0;
     this.meleeSwingKind = null;
+    this.meleeHitFlash = 0;
+    this.playerLungeX = 0;
+    this.playerLungeY = 0;
     this.audio.setFeverMode(false);
     this.audio.setBgmActive(false);
     this.emitHud();
@@ -880,6 +895,32 @@ export class SurvivorEngine {
     }
   }
 
+  private spawnDirectionalParticles(
+    x: number,
+    y: number,
+    angle: number,
+    spread: number,
+    color: string,
+    count: number,
+    speed = 220
+  ): void {
+    if (this.particles.length > 290) return;
+    for (let i = 0; i < count; i++) {
+      const a = angle + (Math.random() - 0.5) * spread;
+      const spd = speed * (0.45 + Math.random() * 0.75);
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 2.6 + Math.random() * 3.8,
+        color,
+        life: 0.22 + Math.random() * 0.24,
+        maxLife: 0.46,
+      });
+    }
+  }
+
   private spawnFloatText(
     x: number,
     y: number,
@@ -989,6 +1030,8 @@ export class SurvivorEngine {
       hopZ: 0,
       hopVz: 0,
       squash: 0,
+      hitShakeTimer: 0,
+      hitTilt: 0,
     });
   }
 
@@ -1041,6 +1084,8 @@ export class SurvivorEngine {
       hopZ: 0,
       hopVz: 0,
       squash: 0,
+      hitShakeTimer: 0,
+      hitTilt: 0,
     });
     this.addShake(10, 0.48);
     this.spawnFloatText(pos.x, pos.y - 54, isStageBoss ? `👑 關卡魔王降臨！` : `⚠️ 菁英 Boss`, meta.color, 26);
@@ -1289,15 +1334,25 @@ export class SurvivorEngine {
     kx = 0,
     ky = 0,
     sourceWeapon?: WeaponId,
-    opts?: { melee?: boolean; heavy?: boolean; hop?: number }
+    opts?: {
+      melee?: boolean;
+      heavy?: boolean;
+      hop?: number;
+      wooden?: boolean;
+      finisher?: boolean;
+      contactAngle?: number;
+    }
   ): void {
     const dmg = Math.max(1, Math.round(amount));
     enemy.hp -= dmg;
     if (sourceWeapon) {
       this.weaponDamage[sourceWeapon] = (this.weaponDamage[sourceWeapon] ?? 0) + dmg;
     }
-    enemy.hitFlash = opts?.heavy ? 0.14 : 0.09;
-    enemy.squash = Math.min(0.5, Math.max(enemy.squash, opts?.heavy ? 0.42 : opts?.melee ? 0.28 : 0.14));
+    enemy.hitFlash = opts?.finisher ? 0.16 : opts?.heavy ? 0.14 : opts?.wooden ? 0.12 : 0.09;
+    enemy.squash = Math.min(
+      0.55,
+      Math.max(enemy.squash, opts?.finisher ? 0.5 : opts?.heavy ? 0.42 : opts?.wooden ? 0.34 : opts?.melee ? 0.28 : 0.14)
+    );
     const hopV = opts?.hop ?? (opts?.heavy ? 220 : 0);
     if (hopV > 0) {
       enemy.hopVz = Math.max(enemy.hopVz, hopV * (enemy.isBoss ? 0.35 : 1));
@@ -1306,25 +1361,61 @@ export class SurvivorEngine {
     enemy.knockX += kx * kbScale;
     enemy.knockY += ky * kbScale;
 
-    if (opts?.melee || opts?.heavy) {
-      this.audio.play('meleeHit');
-      const ang = Math.atan2(ky, kx) || Math.random() * Math.PI * 2;
-      this.spawnImpact('cross', enemy.x, enemy.y - enemy.hopZ, ang, opts?.heavy ? 24 : 16, opts?.heavy ? '#fef08a' : '#ffffff', 0.16);
-      this.spawnImpact('spark', enemy.x, enemy.y - enemy.hopZ, Math.random() * Math.PI, opts?.heavy ? 20 : 13, opts?.heavy ? '#f59e0b' : '#fb7185', 0.18);
-      if (opts?.heavy) {
-        this.addHitStop(0.032);
+    if (opts?.melee || opts?.heavy || opts?.wooden) {
+      const blowAng = opts?.contactAngle ?? (Math.atan2(ky, kx) || Math.random() * Math.PI * 2);
+      enemy.hitShakeTimer = opts?.finisher ? 0.18 : opts?.wooden ? 0.13 : opts?.heavy ? 0.14 : 0.08;
+      enemy.hitTilt = (Math.cos(blowAng) >= 0 ? 1 : -1) * (opts?.finisher ? 0.48 : opts?.wooden ? 0.34 : 0.24);
+      const cx = enemy.x - Math.cos(blowAng) * enemy.radius * 0.45;
+      const cy = enemy.y - enemy.hopZ - Math.sin(blowAng) * enemy.radius * 0.45;
+
+      if (opts?.wooden) {
+        this.audio.play(opts.finisher ? 'woodFinisher' : 'woodHitSword');
+        // Contact impact bloom flash + razor cut scar + directional splinter spray!
+        this.spawnImpact('flash', cx, cy, 0, opts.finisher ? 38 : 26, opts.finisher ? '#fef08a' : '#fff7ed', 0.095);
+        this.spawnImpact(
+          'cut',
+          enemy.x,
+          enemy.y - enemy.hopZ,
+          blowAng + (opts.finisher ? 0.35 : -0.45),
+          opts.finisher ? 52 : 34,
+          opts.finisher ? '#f59e0b' : '#ffffff',
+          0.19
+        );
+        this.spawnImpact(
+          'spark',
+          cx,
+          cy,
+          Math.random() * Math.PI,
+          opts.finisher ? 26 : 16,
+          opts.finisher ? '#f97316' : '#fef08a',
+          0.18
+        );
+        this.spawnDirectionalParticles(enemy.x, enemy.y - enemy.hopZ, blowAng, 0.9, '#fef08a', opts.finisher ? 8 : 5, opts.finisher ? 290 : 210);
+        this.spawnDirectionalParticles(enemy.x, enemy.y - enemy.hopZ, blowAng, 1.15, '#d97706', opts.finisher ? 5 : 3, 185);
+        this.spawnDirectionalParticles(enemy.x, enemy.y + 14, blowAng + Math.PI, 1.1, 'rgba(226,232,240,0.9)', 3, 95);
+        if (!enemy.isBoss) {
+          enemy.stunTimer = Math.max(enemy.stunTimer, opts.finisher ? 0.36 : 0.18);
+        }
+        this.addHitStop(opts.finisher ? 0.046 : 0.026);
+      } else {
+        this.audio.play('meleeHit');
+        this.spawnImpact('cross', enemy.x, enemy.y - enemy.hopZ, blowAng, opts?.heavy ? 24 : 16, opts?.heavy ? '#fef08a' : '#ffffff', 0.16);
+        this.spawnImpact('spark', enemy.x, enemy.y - enemy.hopZ, Math.random() * Math.PI, opts?.heavy ? 20 : 13, opts?.heavy ? '#f59e0b' : '#fb7185', 0.18);
+        if (opts?.heavy) {
+          this.addHitStop(0.032);
+        }
       }
     } else {
       this.audio.play('hit');
     }
 
-    const isCrit = Boolean(opts?.heavy);
+    const isCrit = Boolean(opts?.heavy || opts?.finisher);
     this.spawnFloatText(
       enemy.x,
       enemy.y - enemy.radius - 6 - enemy.hopZ,
       isCrit ? `${dmg}!` : `${dmg}`,
-      isCrit ? '#f59e0b' : enemy.isBoss ? '#f97316' : this.stage.darkTheme ? '#fef08a' : '#0f172a',
-      isCrit ? 26 : enemy.isBoss ? 22 : 17,
+      opts?.finisher ? '#fef08a' : isCrit ? '#f59e0b' : enemy.isBoss ? '#f97316' : this.stage.darkTheme ? '#fef08a' : '#0f172a',
+      opts?.finisher ? 30 : isCrit ? 26 : enemy.isBoss ? 22 : 17,
       isCrit
     );
     this.spawnParticles(enemy.x, enemy.y - enemy.hopZ, enemy.color, opts?.heavy ? 6 : 3, opts?.heavy ? 185 : 110);
@@ -1393,6 +1484,9 @@ export class SurvivorEngine {
     this.punchY = 0;
     this.meleeSwingTimer = 0;
     this.meleeSwingKind = null;
+    this.meleeHitFlash = 0;
+    this.playerLungeX = 0;
+    this.playerLungeY = 0;
     this.audio.setFeverMode(false);
     this.audio.setBgmActive(false);
 
@@ -1598,7 +1692,115 @@ export class SurvivorEngine {
     const areaMult = this.getAreaMult();
     slot.flashTimer = 0.24;
 
-    if (slot.id === 'pencil') {
+    if (slot.id === 'woodensword') {
+      const target = this.findNearestEnemy(340);
+      const baseAngle = target
+        ? Math.atan2(target.y - this.player.y, target.x - this.player.x)
+        : this.player.lastMoveAngle;
+      const step = this.swordCombo % 3;
+      this.swordCombo++;
+      const isFinisher = step === 2;
+      const swingDir = step === 1 ? -1 : 1;
+      const arc = isFinisher ? 2.35 : 1.78;
+      const rad = s.radius * areaMult * (isFinisher ? 1.15 : 1);
+      const swingDur = isFinisher ? 0.26 : 0.2;
+
+      this.swordAimAngle = baseAngle;
+      this.meleeSwingTimer = swingDur;
+      this.meleeSwingAngle = baseAngle;
+      this.meleeSwingKind = 'woodensword';
+      this.meleeSwingDir = swingDir;
+      this.playerLungeX = Math.cos(baseAngle) * (isFinisher ? 11 : 7);
+      this.playerLungeY = Math.sin(baseAngle) * (isFinisher ? 11 : 7);
+      this.audio.play('woodSwing');
+
+      const dirs = s.count >= 2 ? [baseAngle, baseAngle + Math.PI * 0.85] : [baseAngle];
+      let hitCount = 0;
+      for (const dir of dirs) {
+        this.slashEffects.push({
+          x: this.player.x,
+          y: this.player.y,
+          angle: dir,
+          arc,
+          radius: rad,
+          life: swingDur,
+          maxLife: swingDur,
+          evolved: slot.evolved,
+          dir: swingDir,
+          wooden: true,
+          finisher: isFinisher,
+        });
+        for (const e of [...this.enemies]) {
+          const dx = e.x - this.player.x;
+          const dy = e.y - this.player.y;
+          const d = Math.hypot(dx, dy);
+          if (d <= rad + e.radius) {
+            const ang = Math.atan2(dy, dx);
+            if (Math.abs(normalizeAngle(ang - dir)) <= arc / 2 + 0.2) {
+              hitCount++;
+              const kb = isFinisher ? 480 : 320;
+              this.damageEnemy(
+                e,
+                dmg * (isFinisher ? 1.55 : 1),
+                Math.cos(ang) * kb,
+                Math.sin(ang) * kb,
+                'woodensword',
+                {
+                  melee: true,
+                  heavy: isFinisher || slot.evolved,
+                  wooden: true,
+                  finisher: isFinisher,
+                  hop: isFinisher ? 245 : 135,
+                  contactAngle: ang,
+                }
+              );
+            }
+          }
+        }
+        const cart = this.campusEvent?.lunchCart;
+        if (cart && Math.hypot(cart.x - this.player.x, cart.y - this.player.y) <= rad + cart.radius) {
+          this.damageLunchCart(dmg * (isFinisher ? 1.4 : 1));
+          hitCount++;
+        }
+        for (const dk of [...this.obstacles]) {
+          if (!dk.solid) continue;
+          const dcx = dk.x + dk.w / 2 - this.player.x;
+          const dcy = dk.y + dk.h / 2 - this.player.y;
+          if (Math.hypot(dcx, dcy) <= rad + Math.max(dk.w, dk.h) * 0.48) {
+            const ang = Math.atan2(dcy, dcx);
+            if (Math.abs(normalizeAngle(ang - dir)) <= arc / 2 + 0.25) {
+              this.damageDesk(dk, dmg * (isFinisher ? 1.25 : 0.9));
+              hitCount++;
+            }
+          }
+        }
+      }
+
+      if (hitCount > 0) {
+        this.meleeHitFlash = 0.13;
+        this.addCameraPunch(baseAngle, isFinisher ? 13 : 7.5);
+        if (isFinisher) {
+          this.addShake(6, 0.18);
+        }
+      }
+
+      if (isFinisher && (slot.level >= 4 || slot.evolved)) {
+        this.waveEffects.push({
+          sourceWeapon: 'woodensword',
+          evolved: slot.evolved,
+          x: this.player.x,
+          y: this.player.y,
+          angle: baseAngle,
+          arc: 1.5,
+          radius: 36,
+          maxRadius: rad * 1.45,
+          damage: dmg * (slot.evolved ? 1.2 : 0.78),
+          life: 0.34,
+          maxLife: 0.34,
+          hitIds: new Set(),
+        });
+      }
+    } else if (slot.id === 'pencil') {
       const target = this.findNearestEnemy(680);
       const baseAngle = target
         ? Math.atan2(target.y - this.player.y, target.x - this.player.x)
@@ -2249,9 +2451,19 @@ export class SurvivorEngine {
     this.punchY *= Math.pow(0.0008, dt);
     if (Math.abs(this.punchX) < 0.15) this.punchX = 0;
     if (Math.abs(this.punchY) < 0.15) this.punchY = 0;
+    this.playerLungeX *= Math.pow(0.0004, dt);
+    this.playerLungeY *= Math.pow(0.0004, dt);
+    if (Math.abs(this.playerLungeX) < 0.1) this.playerLungeX = 0;
+    if (Math.abs(this.playerLungeY) < 0.1) this.playerLungeY = 0;
+    if (this.meleeHitFlash > 0) this.meleeHitFlash = Math.max(0, this.meleeHitFlash - dt);
     if (this.meleeSwingTimer > 0) {
       this.meleeSwingTimer = Math.max(0, this.meleeSwingTimer - dt);
       if (this.meleeSwingTimer <= 0) this.meleeSwingKind = null;
+    } else {
+      const near = this.findNearestEnemy(360);
+      this.swordAimAngle = near
+        ? Math.atan2(near.y - this.player.y, near.x - this.player.x)
+        : this.player.lastMoveAngle;
     }
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
@@ -3102,6 +3314,9 @@ export class SurvivorEngine {
         }
       }
       if (e.squash > 0) e.squash = Math.max(0, e.squash - dt * 2.8);
+      if (e.hitShakeTimer > 0) e.hitShakeTimer = Math.max(0, e.hitShakeTimer - dt);
+      e.hitTilt *= Math.pow(0.001, dt);
+      if (Math.abs(e.hitTilt) < 0.01) e.hitTilt = 0;
       // Smooth slide around solid obstacles
       for (const dk of this.obstacles) {
         if (!dk.solid) continue;
@@ -3662,6 +3877,13 @@ export class SurvivorEngine {
       meleeSwingTimer: this.meleeSwingTimer,
       meleeSwingAngle: this.meleeSwingAngle,
       meleeSwingKind: this.meleeSwingKind,
+      meleeSwingDir: this.meleeSwingDir,
+      meleeHitFlash: this.meleeHitFlash,
+      hasWoodenSword: this.weapons.some((w) => w.id === 'woodensword'),
+      woodenSwordEvolved: this.weapons.some((w) => w.id === 'woodensword' && w.evolved),
+      swordAimAngle: this.swordAimAngle,
+      playerLungeX: this.playerLungeX,
+      playerLungeY: this.playerLungeY,
       characterId: this.characterId,
       hatId: this.hatId,
       isNapping: this.isNapping(),

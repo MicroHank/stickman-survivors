@@ -11,6 +11,9 @@ export type SfxName =
   | 'dashReady'
   | 'hit'
   | 'meleeHit'
+  | 'woodSwing'
+  | 'woodHitSword'
+  | 'woodFinisher'
   | 'hammerSlam'
   | 'kill'
   | 'xp'
@@ -367,6 +370,24 @@ export class SoundEngine {
         this.tone(185, 62, 0.09, 'triangle', 0.11, 0);
         this.noiseBurst(0.05, 'bandpass', 2200, 900, 0.095, 0);
         this.tone(540, 180, 0.045, 'square', 0.04, 0.01);
+        break;
+      case 'woodSwing':
+        this.noiseBurst(0.11, 'bandpass', 1400, 520, 0.09, 0);
+        this.tone(290, 160, 0.09, 'triangle', 0.055, 0);
+        break;
+      case 'woodHitSword':
+        if (!this.canPlay('woodHitSword', 40)) return;
+        // Crisp kendo wooden THWACK / POCK!
+        this.tone(640, 250, 0.068, 'triangle', 0.14, 0);
+        this.noiseBurst(0.055, 'bandpass', 1800, 950, 0.14, 0);
+        this.tone(125, 55, 0.09, 'sine', 0.13, 0);
+        break;
+      case 'woodFinisher':
+        // Heavy 3rd-hit KACK-BOOM!
+        this.tone(780, 180, 0.13, 'triangle', 0.17, 0);
+        this.tone(140, 42, 0.2, 'sine', 0.2, 0);
+        this.noiseBurst(0.11, 'bandpass', 2200, 680, 0.17, 0);
+        this.noiseBurst(0.14, 'lowpass', 900, 200, 0.12, 0.02);
         break;
       case 'hammerSlam':
         this.tone(135, 36, 0.28, 'sine', 0.18, 0);

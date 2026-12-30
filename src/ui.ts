@@ -18,7 +18,7 @@ export class GameUI {
   private root: HTMLElement;
   private engine: SurvivorEngine;
   private selectedStage: StageId = 'notebook';
-  private selectedStarter: WeaponId = 'pencil';
+  private selectedStarter: WeaponId = 'woodensword';
   private lastPhase: HudSnapshot['phase'] | null = null;
   private shopTab: 'upgrades' | 'characters' | 'achievements' = 'upgrades';
   private shopNotice = '';

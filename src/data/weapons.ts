@@ -1,6 +1,28 @@
 import type { WeaponId, WeaponMeta } from '../types';
 
 export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
+  woodensword: {
+    id: 'woodensword',
+    name: '木刀',
+    icon: '🗡️',
+    color: '#b45309',
+    role: '近戰連斬',
+    summary: '貼身三連斬木刀，命中怪物觸發頓幀、震動與擊退打擊感（第 3 斬為重斬！）',
+    levels: [
+      { damage: 28, cooldown: 0.78, count: 1, pierce: 99, radius: 98, duration: 0.22, speed: 0, desc: '木刀貼身三連斬，第 3 斬重擊震飛＋頓幀打擊感' },
+      { damage: 35, cooldown: 0.72, count: 1, pierce: 99, radius: 108, duration: 0.22, speed: 0, desc: '揮砍範圍擴大至 108，出刀更快' },
+      { damage: 44, cooldown: 0.65, count: 1, pierce: 99, radius: 118, duration: 0.23, speed: 0, desc: '傷害提升至 44，擊退與硬直更強' },
+      { damage: 54, cooldown: 0.58, count: 1, pierce: 99, radius: 128, duration: 0.24, speed: 0, desc: '第 3 斬重擊額外劈出向前擴散劍氣！' },
+      { damage: 68, cooldown: 0.5, count: 1, pierce: 99, radius: 140, duration: 0.25, speed: 0, desc: 'MAX：極速大範圍木刀三連重斬！' },
+    ],
+    evolution: {
+      name: '炎之木刀・無雙亂舞',
+      icon: '🔥',
+      passiveId: 'speed',
+      color: '#f97316',
+      stats: { damage: 96, cooldown: 0.36, count: 2, pierce: 99, radius: 162, duration: 0.26, speed: 0, desc: '超進化：極速火焰木刀雙連斬＋每 3 斬放出灼熱劍氣波！' },
+    },
+  },
   pencil: {
     id: 'pencil',
     name: '鉛筆飛鏢',
@@ -246,6 +268,7 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
 };
 
 export const ALL_WEAPON_IDS: readonly WeaponId[] = [
+  'woodensword',
   'pencil',
   'eraser',
   'lightning',
@@ -260,6 +283,7 @@ export const ALL_WEAPON_IDS: readonly WeaponId[] = [
 ];
 
 export const STARTER_WEAPON_IDS: readonly WeaponId[] = [
+  'woodensword',
   'pencil',
   'eraser',
   'scissors',
