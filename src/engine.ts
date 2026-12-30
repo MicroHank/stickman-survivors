@@ -964,6 +964,8 @@ export class SurvivorEngine {
   private finishRun(victory: boolean): void {
     if (this.phase === 'victory' || this.phase === 'gameover') return;
     this.phase = victory ? 'victory' : 'gameover';
+    this.shakeTimer = 0;
+    this.shakeAmp = 0;
     const coinMult = this.meta.computeBonuses().coinMult;
 
     const killBonus = Math.round(this.player.kills * 0.65 * this.stage.coinScale * coinMult);
@@ -1431,7 +1433,10 @@ export class SurvivorEngine {
     if (this.phase !== 'playing') return;
 
     this.elapsed += dt;
-    if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      if (this.shakeTimer <= 0) this.shakeAmp = 0;
+    }
     if (this.player.invulnTimer > 0) this.player.invulnTimer = Math.max(0, this.player.invulnTimer - dt);
     if (this.player.hurtFlash > 0) this.player.hurtFlash = Math.max(0, this.player.hurtFlash - dt);
 
@@ -2476,8 +2481,9 @@ export class SurvivorEngine {
 
     this.update(dt);
 
-    const shakeX = this.shakeTimer > 0 ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0;
-    const shakeY = this.shakeTimer > 0 ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0;
+    const canShake = this.phase === 'playing' && this.shakeTimer > 0;
+    const shakeX = canShake ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0;
+    const shakeY = canShake ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0;
 
     renderGameFrame(this.g, this.screenW, this.screenH, {
       stage: this.stage,
