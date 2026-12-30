@@ -22,7 +22,6 @@ import {
   type Pickup,
   type PlayerState,
   type Projectile,
-  type SlamFx,
   type SlashFx,
   type StageMeta,
   type TapeTrap,
@@ -53,7 +52,6 @@ export interface RenderState {
   slashEffects: SlashFx[];
   waveEffects: WaveFx[];
   impacts: ImpactFx[];
-  slamEffects: SlamFx[];
   beams: BeamTelegraph[];
   lightnings: LightningFx[];
   pickups: Pickup[];
@@ -67,7 +65,7 @@ export interface RenderState {
   vaultingDesk: boolean;
   meleeSwingTimer: number;
   meleeSwingAngle: number;
-  meleeSwingKind: 'woodensword' | 'scissors' | 'chalkhammer' | null;
+  meleeSwingKind: 'woodensword' | 'scissors' | null;
   meleeSwingDir: number;
   meleeHitFlash: number;
   hasWoodenSword: boolean;
@@ -368,7 +366,7 @@ function drawStickmanFigure(
     isBomber?: boolean;
     hopZ?: number;
     squash?: number;
-    swingKind?: 'woodensword' | 'scissors' | 'chalkhammer' | null;
+    swingKind?: 'woodensword' | 'scissors' | null;
     swingAngle?: number;
     swingProgress?: number;
     swingDir?: number;
@@ -376,6 +374,7 @@ function drawStickmanFigure(
     woodenSwordEvolved?: boolean;
     swordAimAngle?: number;
     meleeHitFlash?: boolean;
+    bossAttacking?: boolean;
     hitTilt?: number;
     recoilProg?: number;
     airborne?: boolean;
@@ -702,25 +701,6 @@ function drawStickmanFigure(
       g.arc(9, -4, 4, 0, Math.PI * 2);
       g.arc(9, 4, 4, 0, Math.PI * 2);
       g.fill();
-    } else if (opts.swingKind === 'chalkhammer') {
-      const slamEase = t < 0.35 ? -1.4 + t * 2.0 : -0.7 + ((t - 0.35) / 0.65) * 1.4;
-      g.rotate(swingAng + slamEase * 0.65);
-      g.strokeStyle = '#78350f';
-      g.lineWidth = 4;
-      g.beginPath();
-      g.moveTo(0, 0);
-      g.lineTo(32, 0);
-      g.stroke();
-      // Giant chalkboard eraser head
-      g.fillStyle = '#facc15';
-      g.strokeStyle = '#1e293b';
-      g.lineWidth = 2;
-      g.beginPath();
-      g.roundRect(26, -12, 16, 24, 3);
-      g.fill();
-      g.stroke();
-      g.fillStyle = '#2563eb';
-      g.fillRect(26, -12, 6, 24);
     }
     g.restore();
     g.strokeStyle = stroke;
@@ -844,6 +824,140 @@ function drawStickmanFigure(
     g.lineTo(2.6, 2.5);
     g.closePath();
     g.fill();
+  }
+
+  // Signature Handheld Weapons for all 8 Campus Bosses!
+  if (opts.bossKind) {
+    const atk = Boolean(opts.bossAttacking);
+    const wAng = atk ? Math.sin(animPhase * 3.5) * 0.45 - 0.15 : Math.sin(armSwing) * 0.16;
+    g.save();
+    g.translate(6 * f, 1);
+    g.scale(f, 1);
+    g.rotate(wAng);
+    if (opts.bossKind === 'bully') {
+      // Wooden baseball bat
+      g.fillStyle = '#b45309';
+      g.strokeStyle = '#451a03';
+      g.lineWidth = 1.6;
+      g.beginPath();
+      g.moveTo(-2, -1.6);
+      g.lineTo(22, -4.4);
+      g.quadraticCurveTo(27, -4.4, 27, 0);
+      g.quadraticCurveTo(27, 4.4, 22, 4.4);
+      g.lineTo(-2, 1.6);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#1e293b';
+      g.fillRect(-2, -1.6, 7, 3.2);
+    } else if (opts.bossKind === 'monitor') {
+      // Clipboard + red discipline pen
+      g.fillStyle = '#fde68a';
+      g.strokeStyle = '#5b21b6';
+      g.lineWidth = 1.4;
+      g.fillRect(0, -9, 13, 16);
+      g.strokeRect(0, -9, 13, 16);
+      g.fillStyle = '#ef4444';
+      g.fillRect(7, -14, 2.6, 15);
+    } else if (opts.bossKind === 'homeroom') {
+      // Bamboo teacher pointer / love-hand wand
+      g.strokeStyle = '#dc2626';
+      g.lineWidth = 2.6;
+      g.beginPath();
+      g.moveTo(-2, 0);
+      g.lineTo(26, -6);
+      g.stroke();
+      g.fillStyle = '#fca5a5';
+      g.beginPath();
+      g.arc(27, -6.3, 3.2, 0, Math.PI * 2);
+      g.fill();
+    } else if (opts.bossKind === 'dean') {
+      // Megaphone horn
+      g.fillStyle = '#f97316';
+      g.strokeStyle = '#7c2d12';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.moveTo(0, -3);
+      g.lineTo(15, -9);
+      g.lineTo(15, 7);
+      g.lineTo(0, 1);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#fff';
+      g.fillRect(14, -9, 2.5, 16);
+    } else if (opts.bossKind === 'auntie') {
+      // Giant silver tea-egg soup ladle
+      g.strokeStyle = '#94a3b8';
+      g.lineWidth = 2.6;
+      g.beginPath();
+      g.moveTo(-2, 0);
+      g.lineTo(21, -3);
+      g.stroke();
+      g.fillStyle = '#cbd5e1';
+      g.strokeStyle = '#334155';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.arc(23, -1, 5.5, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+    } else if (opts.bossKind === 'instructor') {
+      // Big inspection scissors
+      g.strokeStyle = '#e2e8f0';
+      g.lineWidth = 2.2;
+      g.beginPath();
+      g.moveTo(2, 0);
+      g.lineTo(22, -6);
+      g.moveTo(2, 0);
+      g.lineTo(22, 5);
+      g.stroke();
+      g.fillStyle = '#dc2626';
+      g.beginPath();
+      g.arc(1, -3.5, 3, 0, Math.PI * 2);
+      g.arc(1, 3.5, 3, 0, Math.PI * 2);
+      g.fill();
+    } else if (opts.bossKind === 'science') {
+      // Bubbling Erlenmeyer flask
+      g.fillStyle = '#ccfbf1';
+      g.strokeStyle = '#0f766e';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.moveTo(4, -9);
+      g.lineTo(10, -9);
+      g.lineTo(16, 6);
+      g.lineTo(-2, 6);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#2dd4bf';
+      g.beginPath();
+      g.moveTo(1, 0);
+      g.lineTo(13, 0);
+      g.lineTo(15.5, 5.5);
+      g.lineTo(-1.5, 5.5);
+      g.closePath();
+      g.fill();
+    } else if (opts.bossKind === 'principal') {
+      // Golden assembly microphone
+      g.fillStyle = '#1e293b';
+      g.fillRect(2, -2, 12, 4);
+      g.fillStyle = '#facc15';
+      g.strokeStyle = '#854d0e';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.arc(16, 0, 5.2, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.strokeStyle = '#1e293b';
+      g.lineWidth = 1.2;
+      g.beginPath();
+      g.moveTo(2, 2);
+      g.quadraticCurveTo(-4, 10, -2, 16);
+      g.stroke();
+    }
+    g.restore();
+    g.strokeStyle = stroke;
+    g.lineWidth = lineWidth;
   }
 
   if (opts.isBomber) {
@@ -1338,39 +1452,6 @@ export function renderGameFrame(
     g.restore();
   }
 
-  // 2.5D Ground Slam Craters (floor layer)
-  for (const sl of state.slamEffects) {
-    const t = 1 - Math.max(0, sl.life / sl.maxLife);
-    const alpha = Math.max(0, 1 - t);
-    g.save();
-    g.translate(sl.x, sl.y);
-    g.scale(1, 0.72); // 2.5D foreshortening
-    // Expanding dust ring
-    g.strokeStyle = sl.evolved
-      ? `rgba(250, 204, 21, ${alpha * 0.92})`
-      : `rgba(226, 232, 240, ${alpha * 0.9})`;
-    g.lineWidth = 10 * alpha + 3;
-    g.beginPath();
-    g.arc(0, 0, sl.radius * (0.35 + t * 0.72), 0, Math.PI * 2);
-    g.stroke();
-    // Cracked floor star lines
-    g.strokeStyle = sl.evolved
-      ? `rgba(245, 158, 11, ${alpha})`
-      : stage.darkTheme
-        ? `rgba(248, 250, 252, ${alpha * 0.6})`
-        : `rgba(15, 23, 42, ${alpha * 0.5})`;
-    g.lineWidth = 2.6;
-    for (let k = 0; k < 8; k++) {
-      const a = (k * Math.PI * 2) / 8 + sl.angle;
-      g.beginPath();
-      g.moveTo(Math.cos(a) * 10, Math.sin(a) * 10);
-      g.lineTo(Math.cos(a + 0.08) * sl.radius * 0.52, Math.sin(a + 0.08) * sl.radius * 0.52);
-      g.lineTo(Math.cos(a - 0.04) * sl.radius * 0.85, Math.sin(a - 0.04) * sl.radius * 0.85);
-      g.stroke();
-    }
-    g.restore();
-  }
-
   // Tape traps
   for (const t of state.tapeTraps) {
     if (t.x < camX - 100 || t.x > camX + worldViewW + 100 || t.y < camY - 100 || t.y > camY + worldViewH + 100) continue;
@@ -1676,6 +1757,7 @@ export function renderGameFrame(
           {
             facing: e.facing,
             bossKind: e.isBoss ? e.bossKind : undefined,
+            bossAttacking: e.isBoss && (e.telegraphTimer > 0 || e.dashTimer > 0),
             flash: e.hitFlash > 0 || (e.fuseTimer > 0 && Math.floor(state.time * 16) % 2 === 0),
             slowed: e.slowTimer > 0,
             isShooter: e.kind === 'shooter',
@@ -1711,6 +1793,38 @@ export function renderGameFrame(
           }
           g.restore();
         }
+
+        // Boss comic taunt speech bubble!
+        if (e.isBoss && e.tauntTimer > 0 && e.tauntText) {
+          g.save();
+          const fade = Math.min(1, e.tauntTimer / 0.45);
+          g.globalAlpha = fade;
+          g.font = '900 15px "Microsoft JhengHei", system-ui, sans-serif';
+          const tw = Math.max(88, g.measureText(e.tauntText).width + 24);
+          const th = 30;
+          const bx = e.x - tw / 2;
+          const by = e.y - e.radius - 88 - e.hopZ;
+          g.fillStyle = '#ffffff';
+          g.strokeStyle = '#0f172a';
+          g.lineWidth = 2.6;
+          g.beginPath();
+          g.roundRect(bx, by, tw, th, 12);
+          g.fill();
+          g.stroke();
+          // Speech bubble tail triangle
+          g.beginPath();
+          g.moveTo(e.x - 6, by + th - 1);
+          g.lineTo(e.x, by + th + 9);
+          g.lineTo(e.x + 6, by + th - 1);
+          g.closePath();
+          g.fill();
+          g.stroke();
+          g.fillStyle = '#0f172a';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText(e.tauntText, e.x, by + th / 2 + 0.5);
+          g.restore();
+        }
       },
     });
   }
@@ -1722,12 +1836,7 @@ export function renderGameFrame(
       const moving = Math.hypot(player.vx, player.vy) > 10;
       const blink = player.invulnTimer > 0 && player.dashTimer <= 0 && Math.floor(state.time * 18) % 2 === 0;
       const isDashing = player.dashTimer > 0;
-      const swingDur =
-        state.meleeSwingKind === 'chalkhammer'
-          ? 0.28
-          : state.meleeSwingKind === 'woodensword'
-            ? 0.22
-            : 0.24;
+      const swingDur = state.meleeSwingKind === 'woodensword' ? 0.22 : 0.24;
       const swingProg = state.meleeSwingTimer > 0 ? 1 - Math.max(0, state.meleeSwingTimer / swingDur) : undefined;
       const px = player.x + state.playerLungeX;
       const py = player.y + state.playerLungeY;
@@ -1915,42 +2024,6 @@ export function renderGameFrame(
       g.fillRect(-13, -9, 9, 15);
       g.restore();
     }
-  }
-
-  // Descending 3D Giant Eraser Mallet for chalkhammer slams
-  for (const sl of state.slamEffects) {
-    const t = 1 - Math.max(0, sl.life / sl.maxLife);
-    if (t > 0.6) continue;
-    const dropZ = Math.max(0, (1 - Math.min(1, t / 0.18)) * 75);
-    const bounce = t > 0.18 ? Math.sin(((t - 0.18) / 0.42) * Math.PI) * 14 : 0;
-    const alpha = t < 0.4 ? 1 : Math.max(0, 1 - (t - 0.4) / 0.2);
-    g.save();
-    g.globalAlpha = alpha;
-    g.translate(sl.x, sl.y - dropZ - bounce);
-    g.rotate((sl.angle >= 0 && sl.angle <= Math.PI ? 0.12 : -0.12) * (1 - t));
-    // Mallet handle
-    g.strokeStyle = '#78350f';
-    g.lineWidth = 7;
-    g.lineCap = 'round';
-    g.beginPath();
-    g.moveTo(0, -16);
-    g.lineTo(0, -56);
-    g.stroke();
-    // 3D Giant Eraser Block
-    g.fillStyle = sl.evolved ? '#b45309' : '#ca8a04';
-    g.beginPath();
-    g.roundRect(-24, -10, 48, 22, 5);
-    g.fill();
-    g.fillStyle = sl.evolved ? '#fef08a' : '#facc15';
-    g.strokeStyle = '#1e293b';
-    g.lineWidth = 3;
-    g.beginPath();
-    g.roundRect(-24, -22, 48, 22, 5);
-    g.fill();
-    g.stroke();
-    g.fillStyle = sl.evolved ? '#0284c7' : '#2563eb';
-    g.fillRect(-24, -22, 16, 22);
-    g.restore();
   }
 
   // Protractor expanding waves

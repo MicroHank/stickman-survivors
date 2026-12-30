@@ -14,8 +14,7 @@ export type WeaponId =
   | 'scissors'
   | 'compass'
   | 'tape'
-  | 'protractor'
-  | 'chalkhammer';
+  | 'protractor';
 
 export type PassiveId = 'maxHp' | 'cooldown' | 'damage' | 'speed' | 'magnet' | 'regen';
 export type EnemyKind = 'grunt' | 'runner' | 'tank' | 'shooter' | 'bomber';
@@ -158,6 +157,10 @@ export interface BossMeta {
   kind: BossKind;
   name: string;
   title: string;
+  icon: string;
+  weaponName: string;
+  introLine: string;
+  taunts: readonly string[];
   color: string;
   darkColor: string;
   baseHp: number;
@@ -365,6 +368,9 @@ export interface Enemy {
   recoilDirX: number;
   recoilDirY: number;
   recoilDustTimer: number;
+  tauntText?: string;
+  tauntTimer: number;
+  tauntCooldown: number;
 }
 
 export type ObstacleKind =
@@ -518,16 +524,6 @@ export interface ImpactFx {
   color: string;
   life: number;
   maxLife: number;
-}
-
-export interface SlamFx {
-  x: number;
-  y: number;
-  angle: number;
-  radius: number;
-  life: number;
-  maxLife: number;
-  evolved?: boolean;
 }
 
 export interface WaveFx {
@@ -754,6 +750,16 @@ export interface HudSnapshot {
     name: string;
     isStageBoss: boolean;
   };
+  bossIntro: {
+    kind: BossKind;
+    name: string;
+    title: string;
+    icon: string;
+    weaponName: string;
+    introLine: string;
+    color: string;
+    isStageBoss: boolean;
+  } | null;
   levelUpChoices: UpgradeOption[];
   chestRewards: ChestReward[];
   fever: {

@@ -677,7 +677,7 @@ body,
 /* Starter weapons */
 .starter-grid-4 {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 14px;
 }
@@ -1822,5 +1822,106 @@ body,
     bottom: calc(74px + env(safe-area-inset-bottom));
     width: 70px;
     height: 70px;
+  }
+}
+
+/* Dramatic Comic Boss Entrance Cut-In Banner */
+.hud-boss-intro {
+  position: fixed;
+  left: 50%;
+  top: 26%;
+  transform: translateX(-50%) skewX(-6deg);
+  z-index: 26;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(560px, calc(100vw - 24px));
+  background: rgba(15, 23, 42, 0.94);
+  border: 4px solid var(--boss-accent, #ef4444);
+  border-radius: 16px;
+  padding: 14px 20px;
+  color: #fff;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45), 6px 6px 0 var(--boss-accent, #ef4444);
+  animation: bossCutIn 0.36s cubic-bezier(0.22, 1.15, 0.36, 1) forwards;
+}
+
+@keyframes bossCutIn {
+  from {
+    opacity: 0;
+    transform: translateX(-115%) skewX(-12deg) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) skewX(-6deg) scale(1);
+  }
+}
+
+.bi-icon {
+  font-size: 46px;
+  line-height: 1;
+  transform: skewX(6deg);
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
+}
+
+.bi-body {
+  flex: 1;
+  min-width: 0;
+  transform: skewX(6deg);
+  text-align: left;
+}
+
+.bi-tag {
+  font-size: 13px;
+  font-weight: 900;
+  color: #fef08a;
+  letter-spacing: 0.05em;
+}
+
+.bi-name {
+  font-size: 24px;
+  font-weight: 900;
+  color: #fff;
+  line-height: 1.2;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bi-weapon {
+  font-size: 14px;
+  font-weight: 800;
+  color: #fde68a;
+  background: rgba(255, 255, 255, 0.14);
+  padding: 2px 9px;
+  border-radius: 99px;
+}
+
+.bi-quote {
+  margin-top: 5px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.1);
+  border-left: 3.5px solid var(--boss-accent, #ef4444);
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+
+@media (max-width: 640px) {
+  .hud-boss-intro {
+    top: 22%;
+    padding: 11px 14px;
+    gap: 10px;
+  }
+  .bi-icon {
+    font-size: 36px;
+  }
+  .bi-name {
+    font-size: 20px;
+  }
+  .bi-quote {
+    font-size: 13.5px;
   }
 }

@@ -16,7 +16,6 @@ export type SfxName =
   | 'woodSwing'
   | 'woodHitSword'
   | 'woodFinisher'
-  | 'hammerSlam'
   | 'kill'
   | 'xp'
   | 'coin'
@@ -398,12 +397,6 @@ export class SoundEngine {
         this.tone(140, 42, 0.2, 'sine', 0.2, 0);
         this.noiseBurst(0.11, 'bandpass', 2200, 680, 0.17, 0);
         this.noiseBurst(0.14, 'lowpass', 900, 200, 0.12, 0.02);
-        break;
-      case 'hammerSlam':
-        this.tone(135, 36, 0.28, 'sine', 0.18, 0);
-        this.tone(220, 58, 0.19, 'sawtooth', 0.095, 0);
-        this.noiseBurst(0.24, 'lowpass', 1400, 220, 0.16, 0);
-        this.noiseBurst(0.09, 'highpass', 2800, 1200, 0.09, 0.01);
         break;
       case 'kill':
         if (!this.canPlay('kill', 65)) return;

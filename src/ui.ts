@@ -43,6 +43,7 @@ export class GameUI {
   private bossName!: HTMLElement;
   private bossHpFill!: HTMLElement;
   private bossHpText!: HTMLElement;
+  private bossIntroEl!: HTMLElement;
   private achToast!: HTMLElement;
   private weaponDock!: HTMLElement;
   private dashBtn!: HTMLButtonElement;
@@ -98,6 +99,7 @@ export class GameUI {
           <div class="hud-boss-hp-text"></div>
         </div>
       </div>
+      <div class="hud-boss-intro" hidden></div>
       <div class="hud-ach-toast" hidden></div>
       <div class="hud-weapon-dock"></div>
       <button type="button" class="hud-jump-btn ready" aria-label="跳躍技能">
@@ -131,6 +133,7 @@ export class GameUI {
     this.bossName = this.hudLayer.querySelector('.hud-boss-name')!;
     this.bossHpFill = this.hudLayer.querySelector('.hud-boss-fill')!;
     this.bossHpText = this.hudLayer.querySelector('.hud-boss-hp-text')!;
+    this.bossIntroEl = this.hudLayer.querySelector('.hud-boss-intro')!;
     this.achToast = this.hudLayer.querySelector('.hud-ach-toast')!;
     this.weaponDock = this.hudLayer.querySelector('.hud-weapon-dock')!;
     this.dashBtn = this.hudLayer.querySelector('.hud-dash-btn')!;
@@ -233,6 +236,22 @@ export class GameUI {
         this.bossHpText.textContent = `${snap.activeBoss.hp} / ${snap.activeBoss.maxHp}`;
       } else {
         this.bossBanner.hidden = true;
+      }
+
+      if (snap.bossIntro) {
+        const bi = snap.bossIntro;
+        this.bossIntroEl.hidden = false;
+        this.bossIntroEl.style.setProperty('--boss-accent', bi.color);
+        this.bossIntroEl.innerHTML = `
+          <div class="bi-icon">${bi.icon}</div>
+          <div class="bi-body">
+            <div class="bi-tag">${bi.isStageBoss ? '👑 關卡最終魔王降臨' : '⚠️ 校園菁英來襲'}</div>
+            <div class="bi-name">${bi.name} <span class="bi-weapon">⚔️ ${bi.weaponName}</span></div>
+            <div class="bi-quote">${bi.introLine}</div>
+          </div>`;
+      } else {
+        this.bossIntroEl.hidden = true;
+        this.bossIntroEl.innerHTML = '';
       }
 
       if (snap.achievementToast) {
