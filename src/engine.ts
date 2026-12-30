@@ -12,6 +12,7 @@ import {
   WORLD_W,
   type BeamTelegraph,
   type BossKind,
+  type DashGhost,
   type Enemy,
   type EnemyBullet,
   type EnemyKind,
@@ -111,6 +112,7 @@ export class SurvivorEngine {
   private pickups: Pickup[] = [];
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
+  private dashGhosts: DashGhost[] = [];
   private landmarks: WorldLandmark[];
   private levelUpChoices: UpgradeOption[] = [];
   private settlement: RunSettlement | null = null;
@@ -123,6 +125,8 @@ export class SurvivorEngine {
   private finalBossSpawned = false;
   private midBossWave = 0;
   private regenCarry = 0;
+  private dashGhostTimer = 0;
+  private dashWasOnCd = false;
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snap: HudSnapshot) => void) {
     this.canvas = canvas;
@@ -164,6 +168,11 @@ export class SurvivorEngine {
       kills: 0,
       bossesKilled: 0,
       runCoins: 0,
+      dashTimer: 0,
+      dashCooldown: 0,
+      dashMaxCooldown: 3.2,
+      dashVx: 0,
+      dashVy: 0,
     };
   }
 
@@ -220,6 +229,9 @@ export class SurvivorEngine {
     this.pickups = [];
     this.particles = [];
     this.floatingTexts = [];
+    this.dashGhosts = [];
+    this.dashGhostTimer = 0;
+    this.dashWasOnCd = false;
     this.levelUpChoices = [];
     this.settlement = null;
     this.elapsed = 0;
@@ -235,6 +247,8 @@ export class SurvivorEngine {
     this.addOrUpgradeWeapon(starter);
     this.centerCameraImmediate();
     this.phase = 'playing';
+    this.audio.unlock();
+    this.audio.setBgmActive(true);
 
     for (let i = 0; i < 6; i++) {
       this.spawnRegularEnemy('grunt');
@@ -247,10 +261,12 @@ export class SurvivorEngine {
       this.phase = 'paused';
       this.keys.clear();
       this.joystick.active = false;
+      this.audio.setBgmActive(false);
       this.emitHud();
     } else if (this.phase === 'paused') {
       this.phase = 'playing';
       this.lastTime = performance.now();
+      this.audio.setBgmActive(true);
       this.emitHud();
     }
   }
@@ -259,11 +275,46 @@ export class SurvivorEngine {
     this.phase = 'menu';
     this.keys.clear();
     this.joystick.active = false;
+    this.audio.setBgmActive(false);
     this.emitHud();
   }
 
   public toggleMute(): void {
     this.audio.toggleMute();
+    this.emitHud();
+  }
+
+  public toggleBgm(): void {
+    this.audio.unlock();
+    this.audio.toggleBgm();
+    this.emitHud();
+  }
+
+  public triggerDash(): void {
+    this.audio.unlock();
+    if (this.phase !== 'playing' || this.player.dashCooldown > 0 || this.player.dashTimer > 0) return;
+    const moving = Math.hypot(this.player.vx, this.player.vy) > 10;
+    const angle = moving
+      ? Math.atan2(this.player.vy, this.player.vx)
+      : this.player.lastMoveAngle;
+    const dashSpeed = Math.max(680, this.getMoveSpeed() * 3.1);
+    this.player.dashVx = Math.cos(angle) * dashSpeed;
+    this.player.dashVy = Math.sin(angle) * dashSpeed;
+    this.player.dashTimer = 0.24;
+    this.player.dashMaxCooldown = Math.max(1.2, 3.2 * this.getCooldownMult());
+    this.player.dashCooldown = this.player.dashMaxCooldown;
+    this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.32);
+    this.player.facing = Math.cos(angle) >= 0 ? 1 : -1;
+    this.dashWasOnCd = true;
+    this.dashGhostTimer = 0;
+    this.audio.play('dash');
+    this.spawnParticles(
+      this.player.x,
+      this.player.y + 12,
+      this.stage.darkTheme ? '#e2e8f0' : '#64748b',
+      10,
+      165
+    );
     this.emitHud();
   }
 
@@ -427,6 +478,10 @@ export class SurvivorEngine {
       if (code === 'Digit1') this.selectUpgrade(0);
       else if (code === 'Digit2') this.selectUpgrade(1);
       else if (code === 'Digit3') this.selectUpgrade(2);
+      return;
+    }
+    if (code === 'Space' && this.phase === 'playing') {
+      this.triggerDash();
       return;
     }
     if ((code === 'Escape' || code === 'KeyP') && (this.phase === 'playing' || this.phase === 'paused')) {
@@ -764,6 +819,7 @@ export class SurvivorEngine {
       isFirstClear,
     };
 
+    this.audio.setBgmActive(false);
     this.audio.play(victory ? 'victory' : 'gameOver');
     this.emitHud();
   }
@@ -884,7 +940,7 @@ export class SurvivorEngine {
           hitIds: new Set(),
         });
       }
-      this.audio.play('shoot');
+      this.audio.play('staple');
     } else if (slot.id === 'scissors') {
       const baseAngle = this.player.lastMoveAngle;
       const dirs = s.count >= 2 ? [baseAngle, baseAngle + Math.PI] : [baseAngle];
@@ -1007,7 +1063,7 @@ export class SurvivorEngine {
           hitIds: new Set(),
         });
       }
-      this.audio.play('shoot');
+      this.audio.play('boomerang');
     } else if (slot.id === 'lightning') {
       const visible = this.enemies.filter(
         (e) =>
@@ -1226,13 +1282,52 @@ export class SurvivorEngine {
     }
 
     const spd = this.getMoveSpeed();
-    this.player.vx = ix * spd;
-    this.player.vy = iy * spd;
+    if (this.player.dashCooldown > 0) {
+      this.player.dashCooldown = Math.max(0, this.player.dashCooldown - dt);
+      if (this.player.dashCooldown === 0 && this.dashWasOnCd) {
+        this.dashWasOnCd = false;
+        this.audio.play('dashReady');
+      }
+    }
+
+    if (this.player.dashTimer > 0) {
+      this.player.dashTimer = Math.max(0, this.player.dashTimer - dt);
+      this.player.vx = this.player.dashVx;
+      this.player.vy = this.player.dashVy;
+      this.dashGhostTimer -= dt;
+      if (this.dashGhostTimer <= 0) {
+        this.dashGhostTimer = 0.04;
+        this.dashGhosts.push({
+          x: this.player.x,
+          y: this.player.y,
+          facing: this.player.facing,
+          animPhase: this.player.animPhase,
+          life: 0.22,
+          maxLife: 0.22,
+        });
+      }
+      // Push non-boss enemies gently aside while sliding through them
+      for (const e of this.enemies) {
+        if (e.isBoss) continue;
+        const edx = e.x - this.player.x;
+        const edy = e.y - this.player.y;
+        const ed = Math.hypot(edx, edy);
+        if (ed > 0.1 && ed < this.player.radius + e.radius + 14) {
+          e.knockX += (edx / ed) * 180;
+          e.knockY += (edy / ed) * 180;
+        }
+      }
+    } else {
+      this.player.vx = ix * spd;
+      this.player.vy = iy * spd;
+    }
     this.player.x = clamp(this.player.x + this.player.vx * dt, 24, WORLD_W - 24);
     this.player.y = clamp(this.player.y + this.player.vy * dt, 24, WORLD_H - 24);
 
     if (Math.hypot(this.player.vx, this.player.vy) > 10) {
-      this.player.lastMoveAngle = Math.atan2(this.player.vy, this.player.vx);
+      if (this.player.dashTimer <= 0) {
+        this.player.lastMoveAngle = Math.atan2(this.player.vy, this.player.vx);
+      }
       if (Math.abs(this.player.vx) > 6) {
         this.player.facing = this.player.vx > 0 ? 1 : -1;
       }
@@ -1287,7 +1382,7 @@ export class SurvivorEngine {
             w.activeTimer = w.maxActive;
             w.cooldownTimer = 0;
             w.flashTimer = 0.25;
-            this.audio.play('shoot');
+            this.audio.play('eraser');
           }
         }
       } else {
@@ -1367,6 +1462,7 @@ export class SurvivorEngine {
             e.dashTimer = 0.54;
             e.dashVx = Math.cos(e.telegraphAngle) * 440;
             e.dashVy = Math.sin(e.telegraphAngle) * 440;
+            this.audio.play('bossDash');
           }
         } else if (e.dashTimer > 0) {
           e.dashTimer -= dt;
@@ -1385,6 +1481,7 @@ export class SurvivorEngine {
               e.telegraphTimer = 0.85;
               e.telegraphAngle = Math.atan2(dy, dx);
             } else if (e.bossKind === 'inkSpinner') {
+              this.audio.play('bossShoot');
               const count = e.isStageBoss ? 14 : 10;
               for (let k = 0; k < count; k++) {
                 const a = (k * Math.PI * 2) / count + this.time * 0.6;
@@ -1424,6 +1521,7 @@ export class SurvivorEngine {
                 e.telegraphTimer = 0.8;
                 e.telegraphAngle = Math.atan2(dy, dx);
               } else if (roll < 0.72) {
+                this.audio.play('bossShoot');
                 const count = 12;
                 for (let k = 0; k < count; k++) {
                   const a = (k * Math.PI * 2) / count + this.time * 0.5;
@@ -1656,6 +1754,7 @@ export class SurvivorEngine {
                   p.vx = Math.cos(ang) * spd;
                   p.vy = Math.sin(ang) * spd;
                   p.angle = ang;
+                  this.audio.play('ricochet');
                   break;
                 }
               }
@@ -1781,6 +1880,10 @@ export class SurvivorEngine {
       ft.life -= dt;
       if (ft.life <= 0) this.floatingTexts.splice(i, 1);
     }
+    for (let i = this.dashGhosts.length - 1; i >= 0; i--) {
+      this.dashGhosts[i].life -= dt;
+      if (this.dashGhosts[i].life <= 0) this.dashGhosts.splice(i, 1);
+    }
   }
 
   private emitHud(): void {
@@ -1844,7 +1947,13 @@ export class SurvivorEngine {
       },
       meta: this.meta.getData(),
       settlement: this.settlement,
+      dash: {
+        cooldown: this.player.dashCooldown,
+        maxCooldown: this.player.dashMaxCooldown,
+        active: this.player.dashTimer > 0,
+      },
       muted: this.audio.isMuted(),
+      bgmMuted: this.audio.isBgmMuted(),
     };
     this.onHudUpdate(snap);
   }
@@ -1883,6 +1992,7 @@ export class SurvivorEngine {
       pickups: this.pickups,
       particles: this.particles,
       floatingTexts: this.floatingTexts,
+      dashGhosts: this.dashGhosts,
       landmarks: this.landmarks,
       joystick: this.joystick,
       isMenu: this.phase === 'menu' || this.phase === 'shop',
@@ -1899,6 +2009,7 @@ export class SurvivorEngine {
 
   public destroy(): void {
     cancelAnimationFrame(this.rafId);
+    this.audio.destroy();
     window.removeEventListener('resize', this.resize);
     window.visualViewport?.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);

@@ -3,6 +3,7 @@ import {
   WORLD_H,
   WORLD_W,
   type BeamTelegraph,
+  type DashGhost,
   type Enemy,
   type EnemyBullet,
   type FloatingText,
@@ -46,6 +47,7 @@ export interface RenderState {
   pickups: Pickup[];
   particles: Particle[];
   floatingTexts: FloatingText[];
+  dashGhosts: DashGhost[];
   landmarks: WorldLandmark[];
   joystick: JoystickState;
   isMenu: boolean;
@@ -605,15 +607,44 @@ export function renderGameFrame(
   g.stroke();
   g.restore();
 
+  // Dash slide afterimages
+  for (const dg of state.dashGhosts) {
+    const a = Math.max(0, dg.life / dg.maxLife) * 0.48;
+    g.save();
+    g.globalAlpha = a;
+    drawStickmanFigure(
+      g,
+      dg.x,
+      dg.y,
+      1.05,
+      '#38bdf8',
+      3.1,
+      dg.animPhase,
+      true,
+      stage.bgColor,
+      {
+        facing: dg.facing,
+      }
+    );
+    g.restore();
+  }
+
   // Player Stickman
   const moving = Math.hypot(player.vx, player.vy) > 10;
-  const blink = player.invulnTimer > 0 && Math.floor(state.time * 18) % 2 === 0;
+  const blink = player.invulnTimer > 0 && player.dashTimer <= 0 && Math.floor(state.time * 18) % 2 === 0;
+  const isDashing = player.dashTimer > 0;
+  g.save();
+  if (isDashing) {
+    g.translate(player.x, player.y);
+    g.rotate(player.facing * 0.34);
+    g.translate(-player.x, -player.y);
+  }
   drawStickmanFigure(
     g,
     player.x,
     player.y,
     1.05,
-    blink ? '#ef4444' : stage.heroColor,
+    isDashing ? '#0284c7' : blink ? '#ef4444' : stage.heroColor,
     3.1,
     player.animPhase,
     moving,
@@ -624,6 +655,7 @@ export function renderGameFrame(
       flash: player.hurtFlash > 0,
     }
   );
+  g.restore();
 
   // Under-foot HP bar
   if (!state.isMenu) {
@@ -894,18 +926,13 @@ function drawOffscreenBossArrow(
 function drawMinimap(
   g: CanvasRenderingContext2D,
   viewW: number,
-  viewH: number,
+  _viewH: number,
   state: RenderState
 ): void {
   const isMobile = viewW <= 640;
-  const size = isMobile ? 84 : 132;
-  const pad = isMobile ? 10 : 12;
-  const mx = viewW - size - pad;
-  const my = isMobile
-    ? viewH < 460
-      ? Math.max(92, viewH - size - 78)
-      : Math.max(106, viewH - size - 92)
-    : 56;
+  const size = isMobile ? 80 : 124;
+  const mx = isMobile ? 10 : 12;
+  const my = isMobile ? 92 : 58;
   const sx = size / WORLD_W;
   const sy = size / WORLD_H;
 

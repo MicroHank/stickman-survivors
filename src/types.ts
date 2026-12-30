@@ -200,6 +200,20 @@ export interface PlayerState {
   kills: number;
   bossesKilled: number;
   runCoins: number;
+  dashTimer: number;
+  dashCooldown: number;
+  dashMaxCooldown: number;
+  dashVx: number;
+  dashVy: number;
+}
+
+export interface DashGhost {
+  x: number;
+  y: number;
+  facing: number;
+  animPhase: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface Enemy {
@@ -471,5 +485,11 @@ export interface HudSnapshot {
   };
   meta: MetaSaveData;
   settlement: RunSettlement | null;
+  dash: {
+    cooldown: number;
+    maxCooldown: number;
+    active: boolean;
+  };
   muted: boolean;
+  bgmMuted: boolean;
 }

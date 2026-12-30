@@ -37,6 +37,9 @@ export class GameUI {
   private bossHpFill!: HTMLElement;
   private bossHpText!: HTMLElement;
   private weaponDock!: HTMLElement;
+  private dashBtn!: HTMLButtonElement;
+  private dashOverlay!: HTMLElement;
+  private dashLabel!: HTMLElement;
   private modalLayer!: HTMLElement;
   private weaponSlotKey = '';
   private passiveKey = '';
@@ -80,6 +83,12 @@ export class GameUI {
         <div class="hud-boss-hp-text"></div>
       </div>
       <div class="hud-weapon-dock"></div>
+      <button type="button" class="hud-dash-btn ready" aria-label="滑行技能">
+        <div class="dash-cd-overlay"></div>
+        <span class="dash-icon">💨</span>
+        <span class="dash-label">滑行</span>
+        <span class="dash-key">SPACE</span>
+      </button>
     `;
 
     this.xpFill = this.hudLayer.querySelector('.hud-xp-fill')!;
@@ -97,6 +106,15 @@ export class GameUI {
     this.bossHpFill = this.hudLayer.querySelector('.hud-boss-fill')!;
     this.bossHpText = this.hudLayer.querySelector('.hud-boss-hp-text')!;
     this.weaponDock = this.hudLayer.querySelector('.hud-weapon-dock')!;
+    this.dashBtn = this.hudLayer.querySelector('.hud-dash-btn')!;
+    this.dashOverlay = this.hudLayer.querySelector('.dash-cd-overlay')!;
+    this.dashLabel = this.hudLayer.querySelector('.dash-label')!;
+
+    this.dashBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine.triggerDash();
+    });
 
     this.muteBtn.addEventListener('click', () => this.engine.toggleMute());
     this.hudLayer.querySelector('.hud-pause')!.addEventListener('click', () => {
@@ -190,6 +208,23 @@ export class GameUI {
           cdText.className = 'w-cd-text';
         }
       }
+
+      // Sync Dash button cooldown
+      const d = snap.dash;
+      this.dashBtn.classList.toggle('dashing', d.active);
+      this.dashBtn.classList.toggle('ready', !d.active && d.cooldown <= 0.05);
+      this.dashBtn.classList.toggle('cooling', !d.active && d.cooldown > 0.05);
+      if (d.active) {
+        this.dashOverlay.style.height = '0%';
+        this.dashLabel.textContent = '滑行中';
+      } else if (d.cooldown > 0.05) {
+        const pct = Math.min(100, (d.cooldown / Math.max(0.1, d.maxCooldown)) * 100);
+        this.dashOverlay.style.height = `${pct.toFixed(0)}%`;
+        this.dashLabel.textContent = `${d.cooldown.toFixed(1)}s`;
+      } else {
+        this.dashOverlay.style.height = '0%';
+        this.dashLabel.textContent = '滑行';
+      }
     }
 
     if (snap.phase !== this.lastPhase) {
@@ -261,7 +296,10 @@ export class GameUI {
     card.innerHTML = `
       <div class="menu-header-bar">
         <span class="wallet-pill">🪙 文具幣：${snap.meta.coins}</span>
-        <button type="button" class="shop-open-btn">🛒 局外強化商店</button>
+        <div class="menu-header-actions">
+          <button type="button" class="secondary-sm-btn bgm-toggle-btn">${snap.bgmMuted ? '🎵 音樂：關' : '🎵 音樂：開'}</button>
+          <button type="button" class="shop-open-btn">🛒 局外強化商店</button>
+        </div>
       </div>
       <h1>✏️ 火柴人倖存者</h1>
       <p class="menu-sub">10 種平衡文具武器 × 4 大主題關卡（5～10 分鐘）× 永久角色成長！</p>
@@ -270,9 +308,14 @@ export class GameUI {
       <div class="section-label">選擇初始武器（局內可裝備最多 6 把）</div>
       <div class="starter-grid-4">${starterHtml}</div>
       <button type="button" class="primary-btn start-btn">🚀 開始挑戰</button>
-      <div class="controls-tip">⌨️ WASD / 方向鍵移動 · 📱 拖曳畫面虛擬搖桿 · ⏸ Esc / P 暫停</div>
+      <div class="controls-tip">⌨️ WASD / 方向鍵移動 · Space 滑行 · 📱 左下搖桿 / 右下滑行 · ⏸ Esc 暫停</div>
     `;
 
+    card.querySelector('.bgm-toggle-btn')!.addEventListener('click', (e) => {
+      this.engine.toggleBgm();
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.textContent = this.engine.audio.isBgmMuted() ? '🎵 音樂：關' : '🎵 音樂：開';
+    });
     card.querySelector('.shop-open-btn')!.addEventListener('click', () => this.engine.openShop());
 
     card.querySelectorAll('.stage-card').forEach((btn) => {
@@ -453,11 +496,17 @@ export class GameUI {
       </div>
       <div class="btn-row">
         <button type="button" class="primary-btn resume-btn">▶ 繼續戰鬥</button>
+        <button type="button" class="secondary-btn bgm-pause-btn">${snap.bgmMuted ? '🎵 音樂：關' : '🎵 音樂：開'}</button>
         <button type="button" class="secondary-btn restart-btn">🔁 重玩本關</button>
         <button type="button" class="secondary-btn home-btn">🏠 回首頁</button>
       </div>
     `;
     card.querySelector('.resume-btn')!.addEventListener('click', () => this.engine.togglePause());
+    card.querySelector('.bgm-pause-btn')!.addEventListener('click', (e) => {
+      this.engine.toggleBgm();
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.textContent = this.engine.audio.isBgmMuted() ? '🎵 音樂：關' : '🎵 音樂：開';
+    });
     card.querySelector('.restart-btn')!.addEventListener('click', () =>
       this.engine.startNewGame(snap.stage.id, this.selectedStarter)
     );
