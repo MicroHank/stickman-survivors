@@ -3,6 +3,7 @@ import {
   WORLD_H,
   WORLD_W,
   type BeamTelegraph,
+  type BossKind,
   type DashGhost,
   type Enemy,
   type EnemyBullet,
@@ -296,10 +297,7 @@ function drawStickmanFigure(
   opts: {
     headband?: boolean;
     facing?: number;
-    crown?: boolean;
-    horns?: boolean;
-    mech?: boolean;
-    examHat?: boolean;
+    bossKind?: BossKind;
     flash?: boolean;
     slowed?: boolean;
     isShooter?: boolean;
@@ -333,8 +331,8 @@ function drawStickmanFigure(
   g.fill();
   g.stroke();
 
+  const f = opts.facing ?? 1;
   if (opts.headband) {
-    const f = opts.facing ?? 1;
     g.strokeStyle = opts.flash ? '#fff' : '#ef4444';
     g.lineWidth = 3.2;
     g.beginPath();
@@ -354,7 +352,133 @@ function drawStickmanFigure(
     g.lineWidth = lineWidth;
   }
 
-  if (opts.crown) {
+  if (opts.bossKind === 'bully') {
+    // Backward red cap + angry brow
+    g.fillStyle = '#dc2626';
+    g.strokeStyle = '#7f1d1d';
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.arc(0, -17, 8.8, Math.PI, 0);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    // Backward brim
+    g.beginPath();
+    g.moveTo(-7 * f, -17);
+    g.lineTo(-16 * f, -15);
+    g.lineWidth = 2.8;
+    g.stroke();
+    // Angry brow
+    g.strokeStyle = '#1e293b';
+    g.lineWidth = 1.8;
+    g.beginPath();
+    g.moveTo(-5, -16);
+    g.lineTo(-1, -13.5);
+    g.moveTo(5, -16);
+    g.lineTo(1, -13.5);
+    g.stroke();
+    g.strokeStyle = stroke;
+    g.lineWidth = lineWidth;
+  } else if (opts.bossKind === 'monitor') {
+    // Mini clipboard with '記' above head
+    g.fillStyle = '#fef3c7';
+    g.strokeStyle = '#7c3aed';
+    g.lineWidth = 1.6;
+    g.fillRect(-7.5, -36, 15, 13);
+    g.strokeRect(-7.5, -36, 15, 13);
+    g.fillStyle = '#5b21b6';
+    g.fillRect(-3.5, -38, 7, 3);
+    g.fillStyle = '#7c3aed';
+    g.font = '900 9px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('記', 0, -29.2);
+    g.strokeStyle = stroke;
+    g.lineWidth = lineWidth;
+  } else if (opts.bossKind === 'homeroom') {
+    // Hair bun
+    g.fillStyle = '#334155';
+    g.strokeStyle = '#0f172a';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.arc(-4 * f, -23.5, 4.2, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    // Round teacher glasses
+    g.fillStyle = 'rgba(255,255,255,0.65)';
+    g.strokeStyle = '#1e293b';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.arc(-3.5, -14, 2.8, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.beginPath();
+    g.arc(3.5, -14, 2.8, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.beginPath();
+    g.moveTo(-0.7, -14);
+    g.lineTo(0.7, -14);
+    g.stroke();
+    g.strokeStyle = stroke;
+    g.lineWidth = lineWidth;
+  } else if (opts.bossKind === 'dean') {
+    // Stern heavy brows
+    g.strokeStyle = '#1e293b';
+    g.lineWidth = 2.4;
+    g.beginPath();
+    g.moveTo(-6, -17.5);
+    g.lineTo(-1, -15);
+    g.moveTo(6, -17.5);
+    g.lineTo(1, -15);
+    g.stroke();
+    // Megaphone badge above head
+    g.fillStyle = '#f97316';
+    g.strokeStyle = '#7c2d12';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.moveTo(-6, -28);
+    g.lineTo(6, -33);
+    g.lineTo(6, -23);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#fef3c7';
+    g.fillRect(-9, -29.5, 4, 3);
+    g.strokeStyle = stroke;
+    g.lineWidth = lineWidth;
+  } else if (opts.bossKind === 'instructor') {
+    // Dark green military peaked cap with gold star
+    g.fillStyle = '#166534';
+    g.strokeStyle = '#052e16';
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.moveTo(-9, -19);
+    g.lineTo(-11, -28);
+    g.lineTo(0, -31);
+    g.lineTo(11, -28);
+    g.lineTo(9, -19);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    // Cap visor
+    g.fillStyle = '#052e16';
+    g.beginPath();
+    g.moveTo(-10, -19);
+    g.lineTo(10, -19);
+    g.lineTo(11 * f, -16);
+    g.lineTo(-8 * f, -16);
+    g.closePath();
+    g.fill();
+    // Gold star emblem
+    g.fillStyle = '#facc15';
+    g.beginPath();
+    g.arc(0, -25, 2.6, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = stroke;
+    g.lineWidth = lineWidth;
+  } else if (opts.bossKind === 'principal') {
+    // Golden crown
     g.fillStyle = '#facc15';
     g.strokeStyle = '#854d0e';
     g.lineWidth = 1.6;
@@ -369,36 +493,6 @@ function drawStickmanFigure(
     g.closePath();
     g.fill();
     g.stroke();
-    g.strokeStyle = stroke;
-    g.lineWidth = lineWidth;
-  } else if (opts.horns) {
-    g.strokeStyle = '#c4b5fd';
-    g.lineWidth = 2.6;
-    g.beginPath();
-    g.moveTo(-6, -21);
-    g.lineTo(-12, -31);
-    g.moveTo(6, -21);
-    g.lineTo(12, -31);
-    g.stroke();
-    g.strokeStyle = stroke;
-    g.lineWidth = lineWidth;
-  } else if (opts.mech) {
-    g.fillStyle = '#38bdf8';
-    g.fillRect(-10, -18, 20, 6);
-    g.beginPath();
-    g.moveTo(0, -23);
-    g.lineTo(0, -33);
-    g.stroke();
-  } else if (opts.examHat) {
-    g.fillStyle = '#fff';
-    g.strokeStyle = '#991b1b';
-    g.lineWidth = 2;
-    g.fillRect(-10, -34, 20, 14);
-    g.strokeRect(-10, -34, 20, 14);
-    g.fillStyle = '#dc2626';
-    g.font = '900 10px system-ui, sans-serif';
-    g.textAlign = 'center';
-    g.fillText('0', 0, -23);
     g.strokeStyle = stroke;
     g.lineWidth = lineWidth;
   }
@@ -417,6 +511,26 @@ function drawStickmanFigure(
   g.lineTo(-Math.sin(armSwing) * 12, 6 + Math.cos(armSwing) * 4);
   g.stroke();
 
+  // Boss torso accessories (armband / necktie / whistle badge)
+  if (opts.bossKind === 'monitor') {
+    g.fillStyle = '#dc2626';
+    g.fillRect(Math.sin(armSwing) * 6 - 3, 1.5 + Math.cos(armSwing) * 2, 6, 3.6);
+  } else if (opts.bossKind === 'dean') {
+    g.fillStyle = '#facc15';
+    g.beginPath();
+    g.arc(0, -1, 2.8, 0, Math.PI * 2);
+    g.fill();
+  } else if (opts.bossKind === 'principal') {
+    g.fillStyle = '#dc2626';
+    g.beginPath();
+    g.moveTo(0, -5);
+    g.lineTo(-2.6, 2.5);
+    g.lineTo(0, 6.2);
+    g.lineTo(2.6, 2.5);
+    g.closePath();
+    g.fill();
+  }
+
   // Bomber white tape dot on chest
   if (opts.isBomber) {
     g.fillStyle = '#fb923c';
@@ -434,7 +548,6 @@ function drawStickmanFigure(
   g.stroke();
 
   // Eyes
-  const f = opts.facing ?? 1;
   g.fillStyle = opts.flash ? '#0f172a' : stroke;
   g.beginPath();
   g.arc(f * 2.2 - 2.2, -13.5, 1.35, 0, Math.PI * 2);
@@ -611,7 +724,11 @@ export function renderGameFrame(
   for (const e of state.enemies) {
     if (e.x < camX - 100 || e.x > camX + worldViewW + 100 || e.y < camY - 100 || e.y > camY + worldViewH + 100) continue;
 
-    if (e.isBoss && e.telegraphTimer > 0 && (e.bossKind === 'redGiant' || e.bossKind === 'examOverlord')) {
+    if (
+      e.isBoss &&
+      e.telegraphTimer > 0 &&
+      (e.bossKind === 'bully' || e.bossKind === 'homeroom' || e.bossKind === 'principal')
+    ) {
       g.save();
       g.strokeStyle = 'rgba(239, 68, 68, 0.58)';
       g.lineWidth = 10;
@@ -636,10 +753,7 @@ export function renderGameFrame(
       stage.bgColor,
       {
         facing: e.facing,
-        crown: e.isBoss && e.bossKind === 'redGiant',
-        horns: e.isBoss && e.bossKind === 'inkSpinner',
-        mech: e.isBoss && e.bossKind === 'draftingMech',
-        examHat: e.isBoss && e.bossKind === 'examOverlord',
+        bossKind: e.isBoss ? e.bossKind : undefined,
         flash: e.hitFlash > 0 || (e.fuseTimer > 0 && Math.floor(state.time * 16) % 2 === 0),
         slowed: e.slowTimer > 0,
         isShooter: e.kind === 'shooter',

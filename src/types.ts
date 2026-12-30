@@ -17,7 +17,7 @@ export type WeaponId =
 
 export type PassiveId = 'maxHp' | 'cooldown' | 'damage' | 'speed' | 'magnet' | 'regen';
 export type EnemyKind = 'grunt' | 'runner' | 'tank' | 'shooter' | 'bomber';
-export type BossKind = 'redGiant' | 'inkSpinner' | 'draftingMech' | 'examOverlord';
+export type BossKind = 'bully' | 'monitor' | 'homeroom' | 'dean' | 'instructor' | 'principal';
 export type StageId = 'notebook' | 'chalkboard' | 'blueprint' | 'exam';
 export type MetaUpgradeId =
   | 'maxHp'

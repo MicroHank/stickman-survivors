@@ -128,7 +128,7 @@ export class SurvivorEngine {
   private spawnTimer = 0;
   private midBossTimer = 68;
   private bossWarningTimer = 0;
-  private pendingBossKind: BossKind = 'redGiant';
+  private pendingBossKind: BossKind = 'bully';
   private pendingIsStageBoss = false;
   private finalBossSpawned = false;
   private midBossWave = 0;
@@ -1817,7 +1817,10 @@ export class SurvivorEngine {
           e.y += e.knockY * dt;
         } else if (e.telegraphTimer > 0) {
           e.telegraphTimer -= dt;
-          if (e.telegraphTimer <= 0 && (e.bossKind === 'redGiant' || e.bossKind === 'examOverlord')) {
+          if (
+            e.telegraphTimer <= 0 &&
+            (e.bossKind === 'bully' || e.bossKind === 'homeroom' || e.bossKind === 'principal')
+          ) {
             e.dashTimer = 0.54;
             e.dashVx = Math.cos(e.telegraphAngle) * 440;
             e.dashVy = Math.sin(e.telegraphAngle) * 440;
@@ -1849,10 +1852,10 @@ export class SurvivorEngine {
           if (e.attackTimer <= 0) {
             const bMeta = BOSS_MAP[e.bossKind!];
             e.attackTimer = bMeta.attackInterval;
-            if (e.bossKind === 'redGiant') {
+            if (e.bossKind === 'bully') {
               e.telegraphTimer = 0.85;
               e.telegraphAngle = Math.atan2(dy, dx);
-            } else if (e.bossKind === 'inkSpinner') {
+            } else if (e.bossKind === 'monitor') {
               this.audio.play('bossShoot');
               const count = e.isStageBoss ? 14 : 10;
               for (let k = 0; k < count; k++) {
@@ -1868,8 +1871,51 @@ export class SurvivorEngine {
                   color: '#a855f7',
                 });
               }
-            } else if (e.bossKind === 'draftingMech') {
-              // Telegraphed sweeping laser beam toward player
+            } else if (e.bossKind === 'homeroom') {
+              const aim = Math.atan2(dy, dx);
+              if (Math.random() < 0.5) {
+                e.telegraphTimer = 0.82;
+                e.telegraphAngle = aim;
+              } else {
+                this.audio.play('bossShoot');
+                for (let k = -2; k <= 2; k++) {
+                  const a = aim + k * 0.22;
+                  this.enemyBullets.push({
+                    x: e.x,
+                    y: e.y,
+                    vx: Math.cos(a) * 260,
+                    vy: Math.sin(a) * 260,
+                    radius: 7,
+                    damage: 15,
+                    life: 2.8,
+                    color: '#dc2626',
+                  });
+                }
+              }
+            } else if (e.bossKind === 'dean') {
+              this.audio.play('bossShoot');
+              const count = e.isStageBoss ? 16 : 12;
+              for (let k = 0; k < count; k++) {
+                const a = (k * Math.PI * 2) / count + this.time * 0.4;
+                this.enemyBullets.push({
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(a) * 210,
+                  vy: Math.sin(a) * 210,
+                  radius: 8,
+                  damage: 15,
+                  life: 3.2,
+                  color: '#ea580c',
+                });
+              }
+              for (let k = 0; k < 2; k++) {
+                this.spawnRegularEnemy('runner', {
+                  x: clamp(e.x + randomRange(-50, 50), 40, WORLD_W - 40),
+                  y: clamp(e.y + randomRange(-50, 50), 40, WORLD_H - 40),
+                });
+              }
+            } else if (e.bossKind === 'instructor') {
+              // Telegraphed sweeping whistle/inspection laser beam
               this.beams.push({
                 x: e.x,
                 y: e.y,
@@ -1887,14 +1933,15 @@ export class SurvivorEngine {
                   y: clamp(e.y + randomRange(-50, 50), 40, WORLD_H - 40),
                 });
               }
-            } else if (e.bossKind === 'examOverlord') {
+            } else if (e.bossKind === 'principal') {
+              const aim = Math.atan2(dy, dx);
               const roll = Math.random();
-              if (roll < 0.38) {
+              if (roll < 0.25) {
                 e.telegraphTimer = 0.8;
-                e.telegraphAngle = Math.atan2(dy, dx);
-              } else if (roll < 0.72) {
+                e.telegraphAngle = aim;
+              } else if (roll < 0.5) {
                 this.audio.play('bossShoot');
-                const count = 12;
+                const count = 14;
                 for (let k = 0; k < count; k++) {
                   const a = (k * Math.PI * 2) / count + this.time * 0.5;
                   this.enemyBullets.push({
@@ -1905,9 +1952,21 @@ export class SurvivorEngine {
                     radius: 8,
                     damage: 16,
                     life: 3.2,
-                    color: '#dc2626',
+                    color: '#eab308',
                   });
                 }
+              } else if (roll < 0.75) {
+                this.beams.push({
+                  x: e.x,
+                  y: e.y,
+                  angle: aim,
+                  length: 650,
+                  width: 30,
+                  telegraph: 0.88,
+                  fireTimer: 0.35,
+                  damage: 24,
+                  hitPlayer: false,
+                });
               } else {
                 for (let k = 0; k < 3; k++) {
                   this.spawnRegularEnemy(k === 0 ? 'bomber' : 'runner', {
