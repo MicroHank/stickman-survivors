@@ -15,6 +15,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 36, cooldown: 0.7, count: 3, pierce: 2, radius: 8, duration: 1.55, speed: 660, desc: '一次扇形射出 3 支，冷卻 0.70s' },
       { damage: 44, cooldown: 0.6, count: 4, pierce: 3, radius: 9, duration: 1.65, speed: 700, desc: 'MAX：4 支連發＋穿透 3 名敵人！' },
     ],
+    evolution: {
+      name: '自動鉛筆機關槍',
+      icon: '🔫',
+      passiveId: 'cooldown',
+      color: '#f59e0b',
+      stats: { damage: 56, cooldown: 0.24, count: 5, pierce: 4, radius: 9, duration: 1.7, speed: 820, desc: '超進化：極速 5 連發 2B 筆芯暴雨！' },
+    },
   },
   eraser: {
     id: 'eraser',
@@ -30,6 +37,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 33, cooldown: 1.4, count: 4, pierce: 99, radius: 108, duration: 4.1, speed: 4.6, desc: '4 顆護體 4.1s，近戰絕對防線' },
       { damage: 41, cooldown: 1.12, count: 5, pierce: 99, radius: 118, duration: 4.5, speed: 5.1, desc: 'MAX：5 顆超高速橡皮擦風暴！' },
     ],
+    evolution: {
+      name: '立可白風暴結界',
+      icon: '⚪',
+      passiveId: 'maxHp',
+      color: '#38bdf8',
+      stats: { damage: 52, cooldown: 0, count: 6, pierce: 99, radius: 132, duration: 999, speed: 6.2, desc: '超進化：6 顆常駐無冷卻塗白結界＋緩速！' },
+    },
   },
   lightning: {
     id: 'lightning',
@@ -45,6 +59,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 66, cooldown: 1.75, count: 3, pierce: 99, radius: 74, duration: 0.38, speed: 0, desc: '一次轟落 3 道螢光天雷' },
       { damage: 80, cooldown: 1.5, count: 4, pierce: 99, radius: 84, duration: 0.4, speed: 0, desc: 'MAX：4 道雷電連劈，清場神器！' },
     ],
+    evolution: {
+      name: '重點畫滿連鎖雷',
+      icon: '⛈️',
+      passiveId: 'magnet',
+      color: '#eab308',
+      stats: { damage: 112, cooldown: 1.05, count: 5, pierce: 99, radius: 98, duration: 0.42, speed: 0, desc: '超進化：5 道金雷並自動連鎖彈跳 2 次！' },
+    },
   },
   ruler: {
     id: 'ruler',
@@ -60,6 +81,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 42, cooldown: 1.32, count: 2, pierce: 99, radius: 18, duration: 1.3, speed: 560, desc: '傷害 42，冷卻縮短至 1.32s' },
       { damage: 52, cooldown: 1.15, count: 3, pierce: 99, radius: 20, duration: 1.36, speed: 590, desc: 'MAX：3 把巨型直尺來回割草！' },
     ],
+    evolution: {
+      name: '鐵尺大風車',
+      icon: '⚔️',
+      passiveId: 'speed',
+      color: '#14b8a6',
+      stats: { damage: 82, cooldown: 0.72, count: 4, pierce: 99, radius: 26, duration: 1.42, speed: 680, desc: '超進化：4 把黃金鐵尺高速來回絞殺！' },
+    },
   },
   inkbomb: {
     id: 'inkbomb',
@@ -75,6 +103,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 50, cooldown: 2.08, count: 2, pierce: 1, radius: 94, duration: 3.3, speed: 350, desc: '覆蓋範圍大增，傷害提升至 50' },
       { damage: 62, cooldown: 1.82, count: 3, pierce: 1, radius: 104, duration: 3.7, speed: 370, desc: 'MAX：3 連爆墨水彈，染黑全場！' },
     ],
+    evolution: {
+      name: '萬年筆黑洞',
+      icon: '🕳️',
+      passiveId: 'damage',
+      color: '#6d28d9',
+      stats: { damage: 92, cooldown: 1.42, count: 3, pierce: 1, radius: 132, duration: 4.5, speed: 390, desc: '超進化：墨水灘化為強引力黑洞，吸怪絞碎！' },
+    },
   },
   stapler: {
     id: 'stapler',
@@ -90,6 +125,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 24, cooldown: 0.85, count: 5, pierce: 2, radius: 7, duration: 1.05, speed: 730, desc: '扇形連發 5 根強力釘針' },
       { damage: 29, cooldown: 0.72, count: 6, pierce: 3, radius: 8, duration: 1.1, speed: 760, desc: 'MAX：6 連發機關釘書機！' },
     ],
+    evolution: {
+      name: '工業氣動釘槍',
+      icon: '🛠️',
+      passiveId: 'cooldown',
+      color: '#eab308',
+      stats: { damage: 46, cooldown: 0.34, count: 8, pierce: 4, radius: 9, duration: 1.15, speed: 860, desc: '超進化：8 連發金針暴雨＋強烈緩速！' },
+    },
   },
   scissors: {
     id: 'scissors',
@@ -105,6 +147,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 58, cooldown: 0.98, count: 2, pierce: 99, radius: 120, duration: 0.28, speed: 0, desc: '範圍再擴大，冷卻降至 0.98s' },
       { damage: 72, cooldown: 0.84, count: 2, pierce: 99, radius: 132, duration: 0.3, speed: 0, desc: 'MAX：超巨型剪刀雙向絞殺！' },
     ],
+    evolution: {
+      name: '美工刀居合連斬',
+      icon: '🗡️',
+      passiveId: 'speed',
+      color: '#f59e0b',
+      stats: { damage: 118, cooldown: 0.48, count: 2, pierce: 99, radius: 170, duration: 0.34, speed: 0, desc: '超進化：超廣角黃金居合雙斬＋巨力擊退！' },
+    },
   },
   compass: {
     id: 'compass',
@@ -120,6 +169,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 39, cooldown: 1.38, count: 2, pierce: 6, radius: 12, duration: 2.8, speed: 630, desc: '彈射次數提升至 6 次！' },
       { damage: 48, cooldown: 1.2, count: 3, pierce: 7, radius: 13, duration: 3.0, speed: 670, desc: 'MAX：3 枚圓規針瘋狂彈射 7 次！' },
     ],
+    evolution: {
+      name: '黃金圓規軌道針',
+      icon: '🌀',
+      passiveId: 'magnet',
+      color: '#eab308',
+      stats: { damage: 76, cooldown: 0.78, count: 4, pierce: 12, radius: 15, duration: 3.5, speed: 780, desc: '超進化：4 枚金針瘋狂彈跳 12 次！' },
+    },
   },
   tape: {
     id: 'tape',
@@ -135,6 +191,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 25, cooldown: 1.92, count: 2, pierce: 99, radius: 76, duration: 6.2, speed: 0, desc: '傷害與黏著範圍大幅提升' },
       { damage: 32, cooldown: 1.68, count: 3, pierce: 99, radius: 82, duration: 7.0, speed: 0, desc: 'MAX：3 連膠帶封路陣！' },
     ],
+    evolution: {
+      name: '封鎖線警戒陣',
+      icon: '🚧',
+      passiveId: 'maxHp',
+      color: '#facc15',
+      stats: { damage: 56, cooldown: 1.12, count: 4, pierce: 99, radius: 102, duration: 8.5, speed: 0, desc: '超進化：4 條黃黑封鎖線，超強黏滯＋灼傷！' },
+    },
   },
   protractor: {
     id: 'protractor',
@@ -150,6 +213,13 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       { damage: 46, cooldown: 1.68, count: 1, pierce: 99, radius: 195, duration: 0.52, speed: 0, desc: '角度擴大至 300°，傷害 46' },
       { damage: 56, cooldown: 1.48, count: 1, pierce: 99, radius: 220, duration: 0.56, speed: 0, desc: 'MAX：360° 完美圓形幾何衝擊！' },
     ],
+    evolution: {
+      name: '三角板軌道砲',
+      icon: '🛸',
+      passiveId: 'regen',
+      color: '#38bdf8',
+      stats: { damage: 88, cooldown: 1.02, count: 2, pierce: 99, radius: 275, duration: 0.62, speed: 0, desc: '超進化：雙層 360° 黃金幾何脈衝砲！' },
+    },
   },
 };
 

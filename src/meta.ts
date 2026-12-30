@@ -1,6 +1,27 @@
-import type { MetaBonuses, MetaSaveData, MetaUpgradeId, MetaUpgradeMeta, StageId } from './types';
+import { ACHIEVEMENT_MAP } from './data/achievements';
+import { CHARACTER_MAP, HAT_MAP } from './data/characters';
+import type {
+  AchievementId,
+  CharacterId,
+  HatId,
+  MetaBonuses,
+  MetaSaveData,
+  MetaUpgradeId,
+  MetaUpgradeMeta,
+  StageId,
+} from './types';
 
 const SAVE_KEY = 'stickman_survivors_meta_v2';
+
+const VALID_STAGES: readonly StageId[] = [
+  'notebook',
+  'chalkboard',
+  'coop',
+  'blueprint',
+  'lab',
+  'exam',
+  'endless',
+];
 
 export const META_UPGRADES: readonly MetaUpgradeMeta[] = [
   {
@@ -123,6 +144,13 @@ export function createEmptySave(): MetaSaveData {
       greed: 0,
     },
     clearedStages: [],
+    unlockedCharacters: ['default'],
+    selectedCharacter: 'default',
+    unlockedHats: ['none'],
+    selectedHat: 'none',
+    unlockedAchievements: [],
+    bestEndlessTime: 0,
+    bestEndlessKills: 0,
     totalKills: 0,
     totalBosses: 0,
     totalRuns: 0,
@@ -158,10 +186,40 @@ export class MetaStore {
         }
       }
       if (Array.isArray(parsed.clearedStages)) {
-        base.clearedStages = parsed.clearedStages.filter(
-          (s): s is StageId =>
-            s === 'notebook' || s === 'chalkboard' || s === 'blueprint' || s === 'exam'
+        base.clearedStages = parsed.clearedStages.filter((s): s is StageId =>
+          VALID_STAGES.includes(s as StageId)
         );
+      }
+      if (Array.isArray(parsed.unlockedCharacters)) {
+        const valid = parsed.unlockedCharacters.filter(
+          (c): c is CharacterId => c in CHARACTER_MAP
+        );
+        if (!valid.includes('default')) valid.unshift('default');
+        base.unlockedCharacters = Array.from(new Set(valid));
+      }
+      if (parsed.selectedCharacter && base.unlockedCharacters.includes(parsed.selectedCharacter)) {
+        base.selectedCharacter = parsed.selectedCharacter;
+      }
+      if (Array.isArray(parsed.unlockedHats)) {
+        const valid = parsed.unlockedHats.filter((h): h is HatId => h in HAT_MAP);
+        if (!valid.includes('none')) valid.unshift('none');
+        base.unlockedHats = Array.from(new Set(valid));
+      }
+      if (parsed.selectedHat && base.unlockedHats.includes(parsed.selectedHat)) {
+        base.selectedHat = parsed.selectedHat;
+      }
+      if (Array.isArray(parsed.unlockedAchievements)) {
+        base.unlockedAchievements = Array.from(
+          new Set(
+            parsed.unlockedAchievements.filter((a): a is AchievementId => a in ACHIEVEMENT_MAP)
+          )
+        );
+      }
+      if (typeof parsed.bestEndlessTime === 'number' && Number.isFinite(parsed.bestEndlessTime)) {
+        base.bestEndlessTime = Math.max(0, Math.floor(parsed.bestEndlessTime));
+      }
+      if (typeof parsed.bestEndlessKills === 'number' && Number.isFinite(parsed.bestEndlessKills)) {
+        base.bestEndlessKills = Math.max(0, Math.floor(parsed.bestEndlessKills));
       }
       if (typeof parsed.totalKills === 'number') base.totalKills = Math.max(0, Math.floor(parsed.totalKills));
       if (typeof parsed.totalBosses === 'number') base.totalBosses = Math.max(0, Math.floor(parsed.totalBosses));
@@ -185,6 +243,9 @@ export class MetaStore {
       ...this.data,
       upgrades: { ...this.data.upgrades },
       clearedStages: [...this.data.clearedStages],
+      unlockedCharacters: [...this.data.unlockedCharacters],
+      unlockedHats: [...this.data.unlockedHats],
+      unlockedAchievements: [...this.data.unlockedAchievements],
     };
   }
 
@@ -207,6 +268,61 @@ export class MetaStore {
     this.data.upgrades[id]++;
     this.save();
     return true;
+  }
+
+  public unlockCharacter(id: CharacterId): boolean {
+    if (this.data.unlockedCharacters.includes(id)) {
+      this.data.selectedCharacter = id;
+      this.save();
+      return true;
+    }
+    const meta = CHARACTER_MAP[id];
+    if (this.data.coins < meta.cost) return false;
+    this.data.coins -= meta.cost;
+    this.data.unlockedCharacters.push(id);
+    this.data.selectedCharacter = id;
+    this.save();
+    return true;
+  }
+
+  public selectCharacter(id: CharacterId): boolean {
+    if (!this.data.unlockedCharacters.includes(id)) return false;
+    this.data.selectedCharacter = id;
+    this.save();
+    return true;
+  }
+
+  public selectHat(id: HatId): boolean {
+    if (!this.data.unlockedHats.includes(id)) return false;
+    this.data.selectedHat = id;
+    this.save();
+    return true;
+  }
+
+  public unlockAchievement(id: AchievementId): boolean {
+    if (this.data.unlockedAchievements.includes(id)) return false;
+    const meta = ACHIEVEMENT_MAP[id];
+    this.data.unlockedAchievements.push(id);
+    this.data.coins += meta.coinReward;
+    if (meta.hatReward && !this.data.unlockedHats.includes(meta.hatReward)) {
+      this.data.unlockedHats.push(meta.hatReward);
+    }
+    this.save();
+    return true;
+  }
+
+  public recordEndlessScore(elapsedSec: number, kills: number): boolean {
+    const secs = Math.floor(elapsedSec);
+    let isNewRecord = false;
+    if (secs > this.data.bestEndlessTime) {
+      this.data.bestEndlessTime = secs;
+      isNewRecord = true;
+    }
+    if (kills > this.data.bestEndlessKills) {
+      this.data.bestEndlessKills = kills;
+    }
+    this.save();
+    return isNewRecord;
   }
 
   public addRunReward(

@@ -33,6 +33,13 @@ export type SfxName =
   | 'bookshelf'
   | 'bowling'
   | 'bossDefeat'
+  | 'chestOpen'
+  | 'chestReveal'
+  | 'evolve'
+  | 'schoolBell'
+  | 'feverStart'
+  | 'achievement'
+  | 'vending'
   | 'victory'
   | 'buy'
   | 'gameOver'
@@ -59,6 +66,7 @@ export class SoundEngine {
   private muted: boolean;
   private bgmMuted: boolean;
   private bgmActive = false;
+  private feverMode = false;
   private bgmTimer = 0;
   private bgmStep = 0;
   private xpStreak = 0;
@@ -118,10 +126,21 @@ export class SoundEngine {
     this.syncBgmLoop();
   }
 
+  public setFeverMode(active: boolean): void {
+    if (this.feverMode === active) return;
+    this.feverMode = active;
+    if (this.bgmTimer) {
+      window.clearInterval(this.bgmTimer);
+      this.bgmTimer = 0;
+    }
+    this.syncBgmLoop();
+  }
+
   private syncBgmLoop(): void {
     const shouldRun = this.bgmActive && !this.muted && !this.bgmMuted;
     if (shouldRun && !this.bgmTimer) {
-      this.bgmTimer = window.setInterval(() => this.tickBgm(), 160);
+      const interval = this.feverMode ? 115 : 160;
+      this.bgmTimer = window.setInterval(() => this.tickBgm(), interval);
     } else if (!shouldRun && this.bgmTimer) {
       window.clearInterval(this.bgmTimer);
       this.bgmTimer = 0;
@@ -132,16 +151,17 @@ export class SoundEngine {
     if (this.muted || this.bgmMuted || !this.bgmActive) return;
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
-    const leadFreq = BGM_LEAD[this.bgmStep % BGM_LEAD.length];
-    const bassFreq = BGM_BASS[this.bgmStep % BGM_BASS.length];
+    const pitchBoost = this.feverMode ? 1.12246 : 1; // +2 semitones during Fever!
+    const leadFreq = BGM_LEAD[this.bgmStep % BGM_LEAD.length] * pitchBoost;
+    const bassFreq = BGM_BASS[this.bgmStep % BGM_BASS.length] * pitchBoost;
     if (leadFreq > 0) {
-      this.tone(leadFreq, leadFreq * 0.995, 0.13, 'triangle', 0.028);
+      this.tone(leadFreq, leadFreq * 0.995, this.feverMode ? 0.1 : 0.13, 'triangle', this.feverMode ? 0.036 : 0.028);
     }
     if (bassFreq > 0) {
-      this.tone(bassFreq, bassFreq, 0.14, 'sine', 0.036);
+      this.tone(bassFreq, bassFreq, this.feverMode ? 0.1 : 0.14, 'sine', this.feverMode ? 0.044 : 0.036);
     }
-    if (this.bgmStep % 4 === 2) {
-      this.noiseBurst(0.035, 'highpass', 5200, 4200, 0.014);
+    if (this.bgmStep % (this.feverMode ? 2 : 4) === (this.feverMode ? 1 : 2)) {
+      this.noiseBurst(0.035, 'highpass', 5200, 4200, this.feverMode ? 0.02 : 0.014);
     }
     this.bgmStep++;
   }
@@ -443,6 +463,47 @@ export class SoundEngine {
         this.tone(523.25, 659.25, 0.13, 'triangle', 0.12, 0.11);
         this.tone(659.25, 783.99, 0.13, 'triangle', 0.12, 0.22);
         this.tone(783.99, 1046.5, 0.45, 'triangle', 0.14, 0.33);
+        break;
+      case 'chestOpen':
+        this.tone(523.25, 659.25, 0.1, 'triangle', 0.11, 0);
+        this.tone(659.25, 783.99, 0.1, 'triangle', 0.11, 0.09);
+        this.tone(783.99, 1046.5, 0.14, 'sine', 0.12, 0.18);
+        break;
+      case 'chestReveal':
+        this.tone(880, 1174.66, 0.16, 'triangle', 0.13, 0);
+        this.tone(1174.66, 1567.98, 0.28, 'sine', 0.12, 0.1);
+        break;
+      case 'evolve':
+        this.tone(392, 523.25, 0.11, 'triangle', 0.13, 0);
+        this.tone(523.25, 659.25, 0.11, 'triangle', 0.13, 0.09);
+        this.tone(659.25, 783.99, 0.11, 'triangle', 0.13, 0.18);
+        this.tone(783.99, 1046.5, 0.14, 'triangle', 0.14, 0.27);
+        this.tone(1046.5, 1567.98, 0.48, 'sine', 0.16, 0.37);
+        this.noiseBurst(0.28, 'highpass', 2400, 6200, 0.09, 0.36);
+        break;
+      case 'schoolBell':
+        // Classic Taiwanese school chime (Mi-Do-Re-Sol)
+        this.tone(659.25, 659.25, 0.24, 'sine', 0.13, 0);
+        this.tone(523.25, 523.25, 0.24, 'sine', 0.12, 0.26);
+        this.tone(587.33, 587.33, 0.24, 'sine', 0.12, 0.52);
+        this.tone(392.0, 392.0, 0.42, 'sine', 0.13, 0.78);
+        break;
+      case 'feverStart':
+        this.tone(440, 880, 0.16, 'sawtooth', 0.09, 0);
+        this.tone(587.33, 1174.66, 0.18, 'triangle', 0.12, 0.08);
+        this.tone(880, 1760, 0.32, 'sine', 0.13, 0.18);
+        this.noiseBurst(0.22, 'bandpass', 1800, 4800, 0.1, 0.16);
+        break;
+      case 'achievement':
+        this.tone(783.99, 783.99, 0.09, 'triangle', 0.12, 0);
+        this.tone(1046.5, 1046.5, 0.09, 'triangle', 0.12, 0.08);
+        this.tone(1318.5, 1318.5, 0.1, 'triangle', 0.12, 0.16);
+        this.tone(1567.98, 1567.98, 0.32, 'sine', 0.14, 0.24);
+        break;
+      case 'vending':
+        this.noiseBurst(0.14, 'bandpass', 1200, 600, 0.11, 0);
+        this.tone(240, 140, 0.12, 'triangle', 0.11, 0.06);
+        this.tone(660, 990, 0.18, 'sine', 0.11, 0.16);
         break;
       case 'victory':
         this.tone(523.25, 523.25, 0.12, 'triangle', 0.12, 0);

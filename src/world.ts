@@ -21,11 +21,17 @@ function mulberry32(seed: number): () => number {
 const STAGE_SEED: Record<StageId, number> = {
   notebook: 202611,
   chalkboard: 202622,
+  coop: 202655,
   blueprint: 202633,
+  lab: 202666,
   exam: 202644,
+  endless: 202699,
 };
 
 const FORMULAS = ['a²+b²=c²', 'E=mc²', 'π ≈ 3.14', '∫f(x)dx', 'sin²θ+cos²θ=1', 'x = ?'];
+const LAB_FORMULAS = ['H₂O', 'CO₂', 'NaCl', 'pH = 1', 'H₂SO₄', 'C₆H₁₂O₆'];
+const COOP_SIGNS = ['茶葉蛋', '肉包', '麥香紅茶', '特價!', '排隊!', '完售'];
+const ENDLESS_SIGNS = ['模擬考', '補課', '加課', '小考', '罰寫', '∞'];
 
 export function generateWorldLandmarks(stageId: StageId): WorldLandmark[] {
   const rng = mulberry32(STAGE_SEED[stageId]);
@@ -51,9 +57,39 @@ export function generateWorldLandmarks(stageId: StageId): WorldLandmark[] {
         rotation: (rng() - 0.5) * 0.45,
         text: kind === 'formula' ? FORMULAS[Math.floor(rng() * FORMULAS.length)] : undefined,
       });
+    } else if (stageId === 'coop') {
+      const kind: WorldLandmark['kind'] = r < 0.42 ? 'formula' : r < 0.7 ? 'coffee' : r < 0.86 ? 'doodleStar' : 'tape';
+      items.push({
+        kind,
+        x,
+        y,
+        scale: 0.82 + rng() * 0.6,
+        rotation: (rng() - 0.5) * 0.45,
+        text: kind === 'formula' ? COOP_SIGNS[Math.floor(rng() * COOP_SIGNS.length)] : undefined,
+      });
     } else if (stageId === 'blueprint') {
       const kind: WorldLandmark['kind'] = r < 0.55 ? 'blueprintCircle' : r < 0.82 ? 'gear' : 'paperclip';
       items.push({ kind, x, y, scale: 0.75 + rng() * 0.85, rotation: (rng() - 0.5) * Math.PI });
+    } else if (stageId === 'lab') {
+      const kind: WorldLandmark['kind'] = r < 0.48 ? 'formula' : r < 0.76 ? 'blueprintCircle' : 'chalkSmudge';
+      items.push({
+        kind,
+        x,
+        y,
+        scale: 0.82 + rng() * 0.65,
+        rotation: (rng() - 0.5) * 0.5,
+        text: kind === 'formula' ? LAB_FORMULAS[Math.floor(rng() * LAB_FORMULAS.length)] : undefined,
+      });
+    } else if (stageId === 'endless') {
+      const kind: WorldLandmark['kind'] = r < 0.45 ? 'zeroStamp' : r < 0.72 ? 'blueprintCircle' : 'doodleStar';
+      items.push({
+        kind,
+        x,
+        y,
+        scale: 0.82 + rng() * 0.65,
+        rotation: (rng() - 0.5) * 0.8,
+        text: kind === 'zeroStamp' ? ENDLESS_SIGNS[Math.floor(rng() * ENDLESS_SIGNS.length)] : undefined,
+      });
     } else {
       const kind: WorldLandmark['kind'] =
         r < 0.35 ? 'zeroStamp' : r < 0.68 ? 'redCheck' : r < 0.86 ? 'coffee' : 'tape';
@@ -75,6 +111,8 @@ function stageStyle(stageId: StageId): MapObstacle['style'] {
   if (stageId === 'chalkboard') return 'chalk';
   if (stageId === 'blueprint') return 'drafting';
   if (stageId === 'exam') return 'exam';
+  if (stageId === 'coop') return 'coop';
+  if (stageId === 'lab' || stageId === 'endless') return 'lab';
   return 'wood';
 }
 
@@ -104,6 +142,15 @@ function makeObstacle(
   }
   if (kind === 'springpad') {
     return { id, kind, x: Math.round(x), y: Math.round(y), w: 72, h: 44, hp: 99999, maxHp: 99999, solid: false, fragile: false, hitFlash: 0, cooldown: 0, style };
+  }
+  if (kind === 'vending') {
+    return { id, kind, x: Math.round(x), y: Math.round(y), w: 62, h: 52, hp: 92, maxHp: 92, solid: true, fragile: true, hitFlash: 0, cooldown: 0, style };
+  }
+  if (kind === 'alcohollamp') {
+    return { id, kind, x: Math.round(x), y: Math.round(y), w: 46, h: 46, hp: 52, maxHp: 52, solid: true, fragile: true, hitFlash: 0, cooldown: 0, style };
+  }
+  if (kind === 'beaker') {
+    return { id, kind, x: Math.round(x), y: Math.round(y), w: 46, h: 46, hp: 52, maxHp: 52, solid: true, fragile: true, hitFlash: 0, cooldown: 0, style };
   }
   // dustcan
   return { id, kind, x: Math.round(x), y: Math.round(y), w: 46, h: 46, hp: 48, maxHp: 48, solid: true, fragile: true, hitFlash: 0, cooldown: 0, style };
@@ -138,17 +185,46 @@ export function createReplacementObstacle(
 ): MapObstacle {
   const style = stageStyle(stageId);
   const r = Math.random();
-  const kind: ObstacleKind =
-    r < 0.34
-      ? 'desk'
-      : r < 0.52
-        ? 'dustcan'
-        : r < 0.68
-          ? 'watercooler'
-          : r < 0.84
-            ? 'trashcan'
-            : 'bookshelf';
-  return makeObstacle(id, kind, x, y, style, kind === 'desk' ? true : kind === 'dustcan' || kind === 'watercooler');
+  let kind: ObstacleKind = 'desk';
+  if (stageId === 'coop') {
+    kind = r < 0.3 ? 'vending' : r < 0.55 ? 'desk' : r < 0.72 ? 'watercooler' : r < 0.86 ? 'trashcan' : 'dustcan';
+  } else if (stageId === 'lab') {
+    kind = r < 0.28 ? 'alcohollamp' : r < 0.56 ? 'beaker' : r < 0.76 ? 'desk' : r < 0.88 ? 'dustcan' : 'watercooler';
+  } else if (stageId === 'endless') {
+    kind =
+      r < 0.22
+        ? 'desk'
+        : r < 0.36
+          ? 'vending'
+          : r < 0.5
+            ? 'alcohollamp'
+            : r < 0.64
+              ? 'beaker'
+              : r < 0.78
+                ? 'dustcan'
+                : r < 0.9
+                  ? 'trashcan'
+                  : 'watercooler';
+  } else {
+    kind =
+      r < 0.34
+        ? 'desk'
+        : r < 0.52
+          ? 'dustcan'
+          : r < 0.68
+            ? 'watercooler'
+            : r < 0.84
+              ? 'trashcan'
+              : 'bookshelf';
+  }
+  const isFragile =
+    kind === 'desk' ||
+    kind === 'dustcan' ||
+    kind === 'watercooler' ||
+    kind === 'vending' ||
+    kind === 'alcohollamp' ||
+    kind === 'beaker';
+  return makeObstacle(id, kind, x, y, style, isFragile);
 }
 
 export function generateStageObstacles(stageId: StageId): MapObstacle[] {
@@ -170,9 +246,9 @@ export function generateStageObstacles(stageId: StageId): MapObstacle[] {
   };
 
   // 1) Base stage-themed desks
-  if (stageId === 'notebook') {
+  if (stageId === 'notebook' || stageId === 'coop') {
     let tries = 0;
-    while (obstacles.length < 20 && tries < 240) {
+    while (obstacles.length < 18 && tries < 240) {
       tries++;
       tryPush('desk', 220 + rng() * (WORLD_W - 520), 220 + rng() * (WORLD_H - 500), 150, rng() < 0.38);
     }
@@ -194,9 +270,9 @@ export function generateStageObstacles(stageId: StageId): MapObstacle[] {
         }
       }
     }
-  } else if (stageId === 'blueprint') {
+  } else if (stageId === 'blueprint' || stageId === 'lab' || stageId === 'endless') {
     let tries = 0;
-    while (obstacles.length < 22 && tries < 260) {
+    while (obstacles.length < 20 && tries < 260) {
       tries++;
       tryPush('desk', 240 + rng() * (WORLD_W - 580), 240 + rng() * (WORLD_H - 520), 145, rng() < 0.34);
     }
@@ -214,12 +290,23 @@ export function generateStageObstacles(stageId: StageId): MapObstacle[] {
 
   // 2) Scatter rich interactive props around the map!
   const targetTotals: Array<{ kind: ObstacleKind; count: number; minGap: number }> = [
-    { kind: 'bookshelf', count: 8, minGap: 120 },
-    { kind: 'watercooler', count: 7, minGap: 115 },
-    { kind: 'trashcan', count: 9, minGap: 115 },
+    { kind: 'bookshelf', count: 7, minGap: 120 },
+    { kind: 'watercooler', count: 6, minGap: 115 },
+    { kind: 'trashcan', count: 8, minGap: 115 },
     { kind: 'springpad', count: 7, minGap: 120 },
-    { kind: 'dustcan', count: 9, minGap: 115 },
+    { kind: 'dustcan', count: 8, minGap: 115 },
   ];
+
+  if (stageId === 'coop') {
+    targetTotals.push({ kind: 'vending', count: 10, minGap: 120 });
+  } else if (stageId === 'lab') {
+    targetTotals.push({ kind: 'alcohollamp', count: 9, minGap: 115 });
+    targetTotals.push({ kind: 'beaker', count: 9, minGap: 115 });
+  } else if (stageId === 'endless') {
+    targetTotals.push({ kind: 'vending', count: 6, minGap: 120 });
+    targetTotals.push({ kind: 'alcohollamp', count: 6, minGap: 115 });
+    targetTotals.push({ kind: 'beaker', count: 6, minGap: 115 });
+  }
 
   for (const spec of targetTotals) {
     let added = 0;
@@ -228,7 +315,13 @@ export function generateStageObstacles(stageId: StageId): MapObstacle[] {
       tries++;
       const x = 220 + rng() * (WORLD_W - 540);
       const y = 220 + rng() * (WORLD_H - 500);
-      if (tryPush(spec.kind, x, y, spec.minGap, spec.kind === 'dustcan' || spec.kind === 'watercooler')) {
+      const fragile =
+        spec.kind === 'dustcan' ||
+        spec.kind === 'watercooler' ||
+        spec.kind === 'vending' ||
+        spec.kind === 'alcohollamp' ||
+        spec.kind === 'beaker';
+      if (tryPush(spec.kind, x, y, spec.minGap, fragile)) {
         added++;
       }
     }

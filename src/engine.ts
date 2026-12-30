@@ -1,4 +1,6 @@
 import { SoundEngine } from './audio';
+import { ACHIEVEMENT_MAP } from './data/achievements';
+import { CHARACTER_MAP } from './data/characters';
 import { BOSS_MAP, ENEMY_MAP } from './data/enemies';
 import { ALL_PASSIVE_IDS, PASSIVE_MAP } from './data/passives';
 import { STAGE_MAP } from './data/stages';
@@ -10,8 +12,13 @@ import {
   MAX_WEAPONS,
   WORLD_H,
   WORLD_W,
+  type AchievementId,
   type BeamTelegraph,
   type BossKind,
+  type CampusEventKind,
+  type CampusEventState,
+  type CharacterId,
+  type ChestReward,
   type DashGhost,
   type Enemy,
   type EnemyBullet,
@@ -19,6 +26,8 @@ import {
   type FloatingText,
   type FlyingProp,
   type GamePhase,
+  type HatId,
+  type HazardZone,
   type HudSnapshot,
   type InkPuddle,
   type JoystickState,
@@ -40,11 +49,24 @@ import {
   type UpgradeOption,
   type WaterZone,
   type WaveFx,
+  type WeaponDamageEntry,
   type WeaponId,
+  type WeaponLevelStats,
   type WeaponSlot,
   type WorldLandmark,
 } from './types';
 import { createReplacementObstacle, generateStageObstacles, generateWorldLandmarks } from './world';
+
+const QUIZ_BANK: ReadonlyArray<{ q: string; opts: [string, string, string]; correct: 0 | 1 | 2 }> = [
+  { q: '火柴人共有幾條腿？', opts: ['2 條', '8 條', '0 條'], correct: 0 },
+  { q: '數學 7 × 8 等於多少？', opts: ['54', '56', '64'], correct: 1 },
+  { q: '下課鐘聲只有幾分鐘休息？', opts: ['10 分鐘', '90 分鐘', '3 小時'], correct: 0 },
+  { q: '哪樣文具最怕遇到橡皮擦？', opts: ['直尺', '圓規', '鉛筆'], correct: 2 },
+  { q: '誰最喜歡說「我簡單講兩句」？', opts: ['校長大人', '掃地機器人', '粉筆'], correct: 0 },
+  { q: '期中考前一晚應該做什麼？', opts: ['臨時抱佛腳', '把書拿去墊泡麵', '直接放棄'], correct: 0 },
+];
+
+const FEVER_COLORS = ['#f59e0b', '#ec4899', '#38bdf8', '#22c55e', '#a855f7'];
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
@@ -119,11 +141,17 @@ export class SurvivorEngine {
   private dashGhosts: DashGhost[] = [];
   private obstacles: MapObstacle[] = [];
   private waterZones: WaterZone[] = [];
+  private hazardZones: HazardZone[] = [];
   private flyingProps: FlyingProp[] = [];
   private pendingBlasts: PendingBlast[] = [];
   private landmarks: WorldLandmark[];
   private levelUpChoices: UpgradeOption[] = [];
+  private chestRewards: ChestReward[] = [];
   private settlement: RunSettlement | null = null;
+
+  private characterId: CharacterId = 'default';
+  private hatId: HatId = 'none';
+  private weaponDamage: Partial<Record<WeaponId, number>> = {};
 
   private spawnTimer = 0;
   private midBossTimer = 68;
@@ -140,12 +168,48 @@ export class SurvivorEngine {
   private deskRespawnTimer = 24;
   private nextDeskId = 1000;
 
+  // Fever & Combo
+  private comboCount = 0;
+  private comboTimer = 0;
+  private feverCharge = 0;
+  private feverTimer = 0;
+  private readonly feverMaxTime = 8;
+  private feverGhostTimer = 0;
+
+  // Character & prop temporary buffs
+  private idleTimer = 0;
+  private coinHasteTimer = 0;
+  private speedBuffTimer = 0;
+  private cartHasteTimer = 0;
+
+  // Campus broadcast events
+  private campusEventTimer = 60;
+  private campusEvent: CampusEventState | null = null;
+  private lastEventKind: CampusEventKind | null = null;
+
+  // Achievement tracking for current run
+  private runDeskVaults = 0;
+  private runBossDeskCrashes = 0;
+  private runDamageTaken = 0;
+  private runFeverCount = 0;
+  private runNewAchievements: AchievementId[] = [];
+  private achievementToast: {
+    id: AchievementId;
+    name: string;
+    icon: string;
+    rewardText: string;
+    timer: number;
+  } | null = null;
+
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snap: HudSnapshot) => void) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('無法建立 Canvas 2D 環境');
     this.g = ctx;
     this.onHudUpdate = onHudUpdate;
+    const md = this.meta.getData();
+    this.characterId = md.selectedCharacter;
+    this.hatId = md.selectedHat;
     this.landmarks = generateWorldLandmarks(this.stage.id);
     this.obstacles = generateStageObstacles(this.stage.id);
     this.player = this.createInitialPlayer();
@@ -220,16 +284,93 @@ export class SurvivorEngine {
 
   public hardResetMeta(): void {
     this.meta.hardResetAll();
+    this.characterId = 'default';
+    this.hatId = 'none';
     this.audio.play('bomb');
+    this.emitHud();
+  }
+
+  public unlockCharacter(id: CharacterId): boolean {
+    const ok = this.meta.unlockCharacter(id);
+    if (ok) {
+      this.characterId = id;
+      this.audio.play('buy');
+      this.emitHud();
+    }
+    return ok;
+  }
+
+  public selectCharacter(id: CharacterId): boolean {
+    const ok = this.meta.selectCharacter(id);
+    if (ok) {
+      this.characterId = id;
+      this.audio.play('click');
+      this.emitHud();
+    }
+    return ok;
+  }
+
+  public selectHat(id: HatId): boolean {
+    const ok = this.meta.selectHat(id);
+    if (ok) {
+      this.hatId = id;
+      this.audio.play('click');
+      this.emitHud();
+    }
+    return ok;
+  }
+
+  public claimChestRewards(): void {
+    if (this.phase !== 'chest') return;
+    let evolvedAny = false;
+    for (const r of this.chestRewards) {
+      if (r.kind === 'evolve' && r.id) {
+        const w = this.weapons.find((x) => x.id === r.id);
+        if (w && !w.evolved) {
+          w.evolved = true;
+          w.level = MAX_ITEM_LEVEL;
+          const es = WEAPON_MAP[w.id].evolution.stats;
+          w.maxCooldown = es.cooldown * this.getCooldownMult();
+          if (w.id === 'eraser') {
+            w.activeTimer = 999;
+            w.maxActive = 999;
+            w.cooldownTimer = 0;
+          }
+          evolvedAny = true;
+        }
+      } else if (r.kind === 'weapon' && r.id) {
+        this.addOrUpgradeWeapon(r.id as WeaponId);
+      } else if (r.kind === 'passive' && r.id) {
+        this.addOrUpgradePassive(r.id as PassiveId);
+      } else if (r.kind === 'coins') {
+        this.player.runCoins += Math.round(65 * this.stage.coinScale);
+      }
+    }
+    this.chestRewards = [];
+    this.phase = 'playing';
+    this.lastTime = performance.now();
+    this.audio.setBgmActive(true);
+    if (evolvedAny) {
+      this.audio.play('evolve');
+      this.addShake(10, 0.35);
+      this.spawnFloatText(this.player.x, this.player.y - 44, '🔥 武器超級進化！', '#facc15', 26);
+      this.tryUnlockAchievement('evolveMaster');
+    } else {
+      this.audio.play('levelUp');
+    }
     this.emitHud();
   }
 
   public startNewGame(stageId: StageId, starter: WeaponId): void {
     this.audio.play('click');
+    const md = this.meta.getData();
+    this.characterId = md.selectedCharacter;
+    this.hatId = md.selectedHat;
     this.stage = STAGE_MAP[stageId];
     this.landmarks = generateWorldLandmarks(stageId);
     this.obstacles = generateStageObstacles(stageId);
     this.waterZones = [];
+    this.hazardZones = [];
     this.flyingProps = [];
     this.pendingBlasts = [];
     this.deskRespawnTimer = 24;
@@ -238,6 +379,7 @@ export class SurvivorEngine {
     this.player = this.createInitialPlayer();
     this.weapons = [];
     this.passives = [];
+    this.weaponDamage = {};
     this.enemies = [];
     this.projectiles = [];
     this.enemyBullets = [];
@@ -254,6 +396,7 @@ export class SurvivorEngine {
     this.dashGhostTimer = 0;
     this.dashWasOnCd = false;
     this.levelUpChoices = [];
+    this.chestRewards = [];
     this.settlement = null;
     this.elapsed = 0;
     this.spawnTimer = 0.25;
@@ -261,14 +404,35 @@ export class SurvivorEngine {
     this.finalBossSpawned = false;
     this.bossWarningTimer = 0;
     this.pendingIsStageBoss = false;
-    // Irregular Mid-Boss appears between 52s and 84s
     this.midBossTimer = randomRange(52, 84);
     this.regenCarry = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.feverCharge = 0;
+    this.feverTimer = 0;
+    this.feverGhostTimer = 0;
+    this.idleTimer = 0;
+    this.coinHasteTimer = 0;
+    this.speedBuffTimer = 0;
+    this.cartHasteTimer = 0;
+    this.campusEventTimer = randomRange(55, 72);
+    this.campusEvent = null;
+    this.lastEventKind = null;
+    this.runDeskVaults = 0;
+    this.runBossDeskCrashes = 0;
+    this.runDamageTaken = 0;
+    this.runFeverCount = 0;
+    this.runNewAchievements = [];
 
-    this.addOrUpgradeWeapon(starter);
+    const actualStarter =
+      this.characterId === 'default'
+        ? starter
+        : CHARACTER_MAP[this.characterId].starterWeapon;
+    this.addOrUpgradeWeapon(actualStarter);
     this.centerCameraImmediate();
     this.phase = 'playing';
     this.audio.unlock();
+    this.audio.setFeverMode(false);
     this.audio.setBgmActive(true);
 
     for (let i = 0; i < 6; i++) {
@@ -282,11 +446,13 @@ export class SurvivorEngine {
       this.phase = 'paused';
       this.keys.clear();
       this.joystick.active = false;
+      this.audio.setFeverMode(false);
       this.audio.setBgmActive(false);
       this.emitHud();
     } else if (this.phase === 'paused') {
       this.phase = 'playing';
       this.lastTime = performance.now();
+      this.audio.setFeverMode(this.feverTimer > 0);
       this.audio.setBgmActive(true);
       this.emitHud();
     }
@@ -296,6 +462,7 @@ export class SurvivorEngine {
     this.phase = 'menu';
     this.keys.clear();
     this.joystick.active = false;
+    this.audio.setFeverMode(false);
     this.audio.setBgmActive(false);
     this.emitHud();
   }
@@ -322,7 +489,8 @@ export class SurvivorEngine {
     this.player.dashVx = Math.cos(angle) * dashSpeed;
     this.player.dashVy = Math.sin(angle) * dashSpeed;
     this.player.dashTimer = 0.24;
-    this.player.dashMaxCooldown = Math.max(1.2, 3.2 * this.getCooldownMult());
+    const athleteMult = this.characterId === 'athlete' ? 0.7 : 1;
+    this.player.dashMaxCooldown = Math.max(0.95, 3.2 * athleteMult * this.getCooldownMult());
     this.player.dashCooldown = this.player.dashMaxCooldown;
     this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.32);
     this.player.facing = Math.cos(angle) >= 0 ? 1 : -1;
@@ -355,21 +523,51 @@ export class SurvivorEngine {
     this.emitHud();
   }
 
+  private getWeaponStats(slot: WeaponSlot): WeaponLevelStats {
+    const meta = WEAPON_MAP[slot.id];
+    return slot.evolved ? meta.evolution.stats : meta.levels[slot.level - 1];
+  }
+
   private getPassiveLevel(id: PassiveId): number {
     return this.passives.find((p) => p.id === id)?.level ?? 0;
   }
 
+  private getAreaMult(): number {
+    return this.characterId === 'artist' ? 1.25 : 1;
+  }
+
+  private isNapping(): boolean {
+    return this.characterId === 'sleeper' && this.idleTimer >= 0.75;
+  }
+
   private getDamageMult(): number {
-    return (1 + this.getPassiveLevel('damage') * 0.18) * this.meta.computeBonuses().damageMult;
+    const fever = this.feverTimer > 0 ? 1.25 : 1;
+    return (1 + this.getPassiveLevel('damage') * 0.18) * this.meta.computeBonuses().damageMult * fever;
   }
 
   private getCooldownMult(): number {
     const inRun = Math.max(0.55, 1 - this.getPassiveLevel('cooldown') * 0.09);
-    return Math.max(0.35, inRun * this.meta.computeBonuses().cooldownMult);
+    const fever = this.feverTimer > 0 ? 0.6 : 1;
+    const coinHaste = this.coinHasteTimer > 0 ? 0.8 : 1;
+    const cartHaste = this.cartHasteTimer > 0 ? 0.75 : 1;
+    return Math.max(
+      0.28,
+      inRun * this.meta.computeBonuses().cooldownMult * fever * coinHaste * cartHaste
+    );
   }
 
   private getMoveSpeed(): number {
-    return 225 * (1 + this.getPassiveLevel('speed') * 0.12) * this.meta.computeBonuses().speedMult;
+    const athlete = this.characterId === 'athlete' ? 1.15 : 1;
+    const fever = this.feverTimer > 0 ? 1.18 : 1;
+    const drink = this.speedBuffTimer > 0 ? 1.3 : 1;
+    return (
+      225 *
+      (1 + this.getPassiveLevel('speed') * 0.12) *
+      this.meta.computeBonuses().speedMult *
+      athlete *
+      fever *
+      drink
+    );
   }
 
   private getMagnetRadius(): number {
@@ -377,26 +575,28 @@ export class SurvivorEngine {
   }
 
   private getRegenPerSec(): number {
-    return this.getPassiveLevel('regen') * 0.8 + this.meta.computeBonuses().regenPerSec;
+    const base = this.getPassiveLevel('regen') * 0.8 + this.meta.computeBonuses().regenPerSec;
+    return this.isNapping() ? Math.max(1.2, base * 2.5) : base;
   }
 
   private getArmorFlat(): number {
-    return this.meta.computeBonuses().armorFlat;
+    return this.meta.computeBonuses().armorFlat + (this.isNapping() ? 3 : 0);
   }
 
   private addOrUpgradeWeapon(id: WeaponId): void {
     const existing = this.weapons.find((w) => w.id === id);
     if (existing) {
       if (existing.level < MAX_ITEM_LEVEL) existing.level++;
-      const s = WEAPON_MAP[id].levels[existing.level - 1];
+      const s = this.getWeaponStats(existing);
       existing.maxCooldown = s.cooldown * this.getCooldownMult();
-      if (id === 'eraser') existing.maxActive = s.duration;
+      if (id === 'eraser' && !existing.evolved) existing.maxActive = s.duration;
       return;
     }
     const s = WEAPON_MAP[id].levels[0];
     this.weapons.push({
       id,
       level: 1,
+      evolved: false,
       cooldownTimer: id === 'eraser' ? 0 : 0.32,
       maxCooldown: s.cooldown * this.getCooldownMult(),
       activeTimer: id === 'eraser' ? s.duration : 0,
@@ -419,11 +619,26 @@ export class SurvivorEngine {
     } else if (id === 'cooldown') {
       const mult = this.getCooldownMult();
       for (const w of this.weapons) {
-        const base = WEAPON_MAP[w.id].levels[w.level - 1].cooldown;
+        const base = this.getWeaponStats(w).cooldown;
         w.maxCooldown = base * mult;
         w.cooldownTimer = Math.min(w.cooldownTimer, w.maxCooldown);
       }
     }
+  }
+
+  private tryUnlockAchievement(id: AchievementId): void {
+    if (!this.meta.unlockAchievement(id)) return;
+    const meta = ACHIEVEMENT_MAP[id];
+    this.runNewAchievements.push(id);
+    this.audio.play('achievement');
+    this.achievementToast = {
+      id,
+      name: meta.name,
+      icon: meta.icon,
+      rewardText: `+${meta.coinReward} 🪙${meta.hatReward ? ' +新頭飾' : ''}`,
+      timer: 4.0,
+    };
+    this.emitHud();
   }
 
   private updateJoystickAnchor(): void {
@@ -499,6 +714,7 @@ export class SurvivorEngine {
       if (code === 'Digit1') this.selectUpgrade(0);
       else if (code === 'Digit2') this.selectUpgrade(1);
       else if (code === 'Digit3') this.selectUpgrade(2);
+      else if (code === 'Digit4') this.selectUpgrade(3);
       return;
     }
     if (code === 'Space' && this.phase === 'playing') {
@@ -668,7 +884,8 @@ export class SurvivorEngine {
     }
 
     const meta = ENEMY_MAP[kind];
-    const timeHpScale = 1 + this.elapsed * 0.0042;
+    const endlessBoost = this.stage.isEndless ? Math.max(0, this.elapsed - 180) * 0.0045 : 0;
+    const timeHpScale = 1 + this.elapsed * 0.0042 + endlessBoost;
     const pos = posOverride ?? this.getSpawnPositionAroundCamera();
 
     this.enemies.push({
@@ -711,9 +928,10 @@ export class SurvivorEngine {
 
   private spawnBoss(kind: BossKind, isStageBoss: boolean): void {
     const meta = BOSS_MAP[kind];
+    const endlessMult = this.stage.isEndless ? 1 + Math.floor(this.elapsed / 90) * 0.48 : 1;
     const mult = isStageBoss
       ? 1.35 * this.stage.hpScale
-      : (0.72 + this.midBossWave * 0.22) * this.stage.hpScale;
+      : (0.72 + this.midBossWave * 0.22) * this.stage.hpScale * endlessMult;
     const pos = this.getSpawnPositionAroundCamera();
     if (!isStageBoss) this.midBossWave++;
 
@@ -873,6 +1091,62 @@ export class SurvivorEngine {
       return;
     }
 
+    if (ob.kind === 'vending') {
+      this.audio.play('vending');
+      this.spawnParticles(cx, cy, '#38bdf8', 20, 210);
+      const roll = Math.random();
+      if (roll < 0.36) {
+        this.speedBuffTimer = Math.max(this.speedBuffTimer, 10);
+        this.spawnFloatText(cx, cy - 22, '⚡ 蠻牛加速 10s！', '#facc15', 22);
+      } else if (roll < 0.7) {
+        this.player.invulnTimer = Math.max(this.player.invulnTimer, 6);
+        this.spawnFloatText(cx, cy - 22, '🛡️ 機能護盾 6s！', '#38bdf8', 22);
+      } else {
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 45);
+        for (let i = 0; i < 3; i++) {
+          this.spawnPickup('coin', cx + randomRange(-24, 24), cy + randomRange(-18, 18), Math.round(12 * this.stage.coinScale));
+        }
+        this.spawnFloatText(cx, cy - 22, '🧃 冰鎮奶茶 +45 HP！', '#22c55e', 22);
+      }
+      return;
+    }
+
+    if (ob.kind === 'alcohollamp') {
+      this.audio.play('bomb');
+      this.spawnParticles(cx, cy, '#f97316', 22, 220);
+      this.spawnFloatText(cx, cy - 22, '🔥 酒精燈火海！', '#fb923c', 21);
+      this.hazardZones.push({
+        kind: 'fire',
+        x: cx,
+        y: cy,
+        radius: 150,
+        damage: 42 * this.getDamageMult(),
+        life: 7.5,
+        maxLife: 7.5,
+        tickTimer: 0.15,
+      });
+      while (this.hazardZones.length > 14) this.hazardZones.shift();
+      return;
+    }
+
+    if (ob.kind === 'beaker') {
+      this.audio.play('splash');
+      this.spawnParticles(cx, cy, '#2dd4bf', 22, 200);
+      this.spawnFloatText(cx, cy - 22, '🧪 燒杯酸霧擴散！', '#2dd4bf', 21);
+      this.hazardZones.push({
+        kind: 'acid',
+        x: cx,
+        y: cy,
+        radius: 160,
+        damage: 28 * this.getDamageMult(),
+        life: 8.0,
+        maxLife: 8.0,
+        tickTimer: 0.15,
+      });
+      while (this.hazardZones.length > 14) this.hazardZones.shift();
+      return;
+    }
+
     // Default: school desk drawer loot surprise!
     this.audio.play('deskBreak');
     this.addShake(byBossCrash ? 9 : 4, byBossCrash ? 0.3 : 0.16);
@@ -938,9 +1212,18 @@ export class SurvivorEngine {
     return best;
   }
 
-  private damageEnemy(enemy: Enemy, amount: number, kx = 0, ky = 0): void {
+  private damageEnemy(
+    enemy: Enemy,
+    amount: number,
+    kx = 0,
+    ky = 0,
+    sourceWeapon?: WeaponId
+  ): void {
     const dmg = Math.max(1, Math.round(amount));
     enemy.hp -= dmg;
+    if (sourceWeapon) {
+      this.weaponDamage[sourceWeapon] = (this.weaponDamage[sourceWeapon] ?? 0) + dmg;
+    }
     enemy.hitFlash = 0.09;
     const kbScale = enemy.isBoss ? 0.14 : 1;
     enemy.knockX += kx * kbScale;
@@ -961,22 +1244,82 @@ export class SurvivorEngine {
     }
   }
 
+  private damageLunchCart(amount: number): void {
+    const cart = this.campusEvent?.lunchCart;
+    if (!cart) return;
+    cart.hp -= amount;
+    cart.hitFlash = 0.1;
+    this.audio.play('woodHit');
+    this.spawnParticles(cart.x, cart.y, '#facc15', 4, 130);
+    if (cart.hp <= 0) {
+      const cx = cart.x;
+      const cy = cart.y;
+      this.campusEvent!.lunchCart = null;
+      this.campusEvent!.timeLeft = 0;
+      this.audio.play('deskBreak');
+      this.addShake(8, 0.28);
+      this.spawnParticles(cx, cy, '#f59e0b', 28, 250);
+      this.spawnFloatText(cx, cy - 28, '🍱 營養午餐大爆發！', '#facc15', 25);
+      for (let i = 0; i < 3; i++) {
+        this.spawnPickup('heal', cx + randomRange(-36, 36), cy + randomRange(-30, 30), 35);
+      }
+      for (let i = 0; i < 5; i++) {
+        this.spawnPickup('coin', cx + randomRange(-44, 44), cy + randomRange(-36, 36), Math.round(14 * this.stage.coinScale));
+      }
+      this.cartHasteTimer = Math.max(this.cartHasteTimer, 10);
+      this.spawnFloatText(this.player.x, this.player.y - 46, '⚡ 吃飽喝足：冷卻 -25% (10s)', '#38bdf8', 21);
+    }
+  }
+
+  private buildWeaponDamageStats(): WeaponDamageEntry[] {
+    const total = Object.values(this.weaponDamage).reduce((acc, v) => acc + (v ?? 0), 0);
+    const secs = Math.max(1, this.elapsed);
+    return this.weapons
+      .map((w) => {
+        const meta = WEAPON_MAP[w.id];
+        const dmg = Math.round(this.weaponDamage[w.id] ?? 0);
+        return {
+          id: w.id,
+          name: w.evolved ? meta.evolution.name : meta.name,
+          icon: w.evolved ? meta.evolution.icon : meta.icon,
+          evolved: w.evolved,
+          level: w.evolved ? 6 : w.level,
+          damage: dmg,
+          dps: Math.round(dmg / secs),
+          pct: total > 0 ? Math.round((dmg / total) * 100) : 0,
+          color: w.evolved ? meta.evolution.color : meta.color,
+        };
+      })
+      .sort((a, b) => b.damage - a.damage);
+  }
+
   private finishRun(victory: boolean): void {
     if (this.phase === 'victory' || this.phase === 'gameover') return;
     this.phase = victory ? 'victory' : 'gameover';
     this.shakeTimer = 0;
     this.shakeAmp = 0;
-    const coinMult = this.meta.computeBonuses().coinMult;
+    this.audio.setFeverMode(false);
+    this.audio.setBgmActive(false);
 
+    if ((victory && this.runDamageTaken === 0) || (this.stage.isEndless && this.elapsed >= 480)) {
+      this.tryUnlockAchievement('noHitClear');
+    }
+
+    let isNewEndlessRecord = false;
+    if (this.stage.isEndless) {
+      isNewEndlessRecord = this.meta.recordEndlessScore(this.elapsed, this.player.kills);
+    }
+
+    const coinMult = this.meta.computeBonuses().coinMult * (this.characterId === 'tycoon' ? 1.4 : 1);
     const killBonus = Math.round(this.player.kills * 0.65 * this.stage.coinScale * coinMult);
     const timeBonus = Math.round(this.elapsed * 0.45 * this.stage.coinScale * coinMult);
     const bossBonus = Math.round(this.player.bossesKilled * 40 * this.stage.coinScale * coinMult);
-    const clearBonus = victory ? Math.round(this.stage.clearCoinBonus * coinMult) : 0;
+    const clearBonus = victory && !this.stage.isEndless ? Math.round(this.stage.clearCoinBonus * coinMult) : 0;
     const totalEarned = this.player.runCoins + killBonus + timeBonus + bossBonus + clearBonus;
 
     const isFirstClear = this.meta.addRunReward(
       totalEarned,
-      victory ? this.stage.id : null,
+      victory && !this.stage.isEndless ? this.stage.id : null,
       this.player.kills,
       this.player.bossesKilled
     );
@@ -991,10 +1334,100 @@ export class SurvivorEngine {
       clearBonus,
       totalEarned,
       isFirstClear,
+      weaponStats: this.buildWeaponDamageStats(),
+      newAchievements: [...this.runNewAchievements],
+      isEndless: this.stage.isEndless,
+      isNewEndlessRecord,
     };
 
-    this.audio.setBgmActive(false);
     this.audio.play(victory ? 'victory' : 'gameOver');
+    this.emitHud();
+  }
+
+  private addFeverCharge(amount: number): void {
+    this.comboCount++;
+    this.comboTimer = 3.2;
+    if (this.feverTimer > 0) return;
+    this.feverCharge = Math.min(100, this.feverCharge + amount);
+    if (this.feverCharge >= 100) {
+      this.feverCharge = 0;
+      this.feverTimer = this.feverMaxTime;
+      this.runFeverCount++;
+      this.audio.setFeverMode(true);
+      this.audio.play('feverStart');
+      this.addShake(8, 0.3);
+      this.spawnFloatText(this.player.x, this.player.y - 44, '🔥 考前衝刺 FEVER！', '#facc15', 27);
+      if (this.runFeverCount >= 3) {
+        this.tryUnlockAchievement('feverManiac');
+      }
+    }
+  }
+
+  private openChest(): void {
+    const rewards: ChestReward[] = [];
+    // Prioritize evolving any Lv.5 weapon whose paired passive is owned!
+    const evolvable = this.weapons.find(
+      (w) => !w.evolved && w.level >= MAX_ITEM_LEVEL && this.getPassiveLevel(WEAPON_MAP[w.id].evolution.passiveId) > 0
+    );
+    if (evolvable) {
+      const ev = WEAPON_MAP[evolvable.id].evolution;
+      rewards.push({
+        kind: 'evolve',
+        id: evolvable.id,
+        name: ev.name,
+        icon: ev.icon,
+        desc: ev.stats.desc,
+        accent: ev.color,
+        badge: '🔥 超級進化 LV.6',
+      });
+    } else {
+      // Fill 2–3 random upgrades / coins
+      const count = Math.random() < 0.35 ? 3 : 2;
+      for (let i = 0; i < count; i++) {
+        const upW = this.weapons.filter((w) => !w.evolved && w.level < MAX_ITEM_LEVEL);
+        const upP = this.passives.filter((p) => p.level < MAX_ITEM_LEVEL);
+        if (upW.length > 0 && (i === 0 || Math.random() < 0.55)) {
+          const pick = upW[Math.floor(Math.random() * upW.length)];
+          const meta = WEAPON_MAP[pick.id];
+          rewards.push({
+            kind: 'weapon',
+            id: pick.id,
+            name: meta.name,
+            icon: meta.icon,
+            desc: meta.levels[pick.level].desc,
+            accent: meta.color,
+            badge: `LV.${pick.level} → ${pick.level + 1}`,
+          });
+        } else if (upP.length > 0 && Math.random() < 0.65) {
+          const pick = upP[Math.floor(Math.random() * upP.length)];
+          const meta = PASSIVE_MAP[pick.id];
+          rewards.push({
+            kind: 'passive',
+            id: pick.id,
+            name: meta.name,
+            icon: meta.icon,
+            desc: meta.perLevelDesc,
+            accent: meta.color,
+            badge: `LV.${pick.level} → ${pick.level + 1}`,
+          });
+        } else {
+          rewards.push({
+            kind: 'coins',
+            name: '神秘零用錢袋',
+            icon: '🪙',
+            desc: `獲得 +${Math.round(65 * this.stage.coinScale)} 文具幣`,
+            accent: '#eab308',
+            badge: 'BONUS',
+          });
+        }
+      }
+    }
+
+    this.chestRewards = rewards;
+    this.phase = 'chest';
+    this.audio.setFeverMode(false);
+    this.audio.setBgmActive(false);
+    this.audio.play('chestOpen');
     this.emitHud();
   }
 
@@ -1004,6 +1437,10 @@ export class SurvivorEngine {
     this.enemies.splice(idx, 1);
 
     this.player.kills++;
+    this.addFeverCharge(enemy.isBoss ? 35 : 2.6);
+    if (this.meta.getData().totalKills + this.player.kills >= 100) {
+      this.tryUnlockAchievement('firstBlood');
+    }
     this.spawnParticles(enemy.x, enemy.y, enemy.color, enemy.isBoss ? 32 : 8, enemy.isBoss ? 260 : 140);
 
     if (enemy.isBoss) {
@@ -1021,12 +1458,16 @@ export class SurvivorEngine {
       if (Math.random() < 0.7) {
         this.spawnPickup('magnet', enemy.x - 24, enemy.y + 12, 1);
       }
-      this.spawnFloatText(enemy.x, enemy.y - 36, enemy.isStageBoss ? '🎉 關主擊破！' : 'BOSS 擊破！', '#22c55e', 26);
+      // Drop iron pencil-box treasure chest for mid-bosses (or all bosses in Endless!)
+      if (!enemy.isStageBoss || this.stage.isEndless) {
+        this.spawnPickup('chest', enemy.x, enemy.y, 1);
+      }
+      this.spawnFloatText(enemy.x, enemy.y - 36, enemy.isStageBoss ? '🎉 關主擊破！' : '🎁 掉落寶箱！', '#facc15', 26);
 
-      if (enemy.isStageBoss) {
+      if (enemy.isStageBoss && !this.stage.isEndless) {
         this.finishRun(true);
       } else {
-        this.midBossTimer = randomRange(55, 88);
+        this.midBossTimer = this.stage.isEndless ? randomRange(62, 78) : randomRange(55, 88);
       }
     } else {
       this.audio.play('kill');
@@ -1057,9 +1498,9 @@ export class SurvivorEngine {
   }
 
   private fireWeapon(slot: WeaponSlot): void {
-    const meta = WEAPON_MAP[slot.id];
-    const s = meta.levels[slot.level - 1];
+    const s = this.getWeaponStats(slot);
     const dmg = s.damage * this.getDamageMult();
+    const areaMult = this.getAreaMult();
     slot.flashTimer = 0.24;
 
     if (slot.id === 'pencil') {
@@ -1068,9 +1509,11 @@ export class SurvivorEngine {
         ? Math.atan2(target.y - this.player.y, target.x - this.player.x)
         : this.player.lastMoveAngle;
       for (let i = 0; i < s.count; i++) {
-        const a = baseAngle + (i - (s.count - 1) / 2) * 0.14;
+        const a = baseAngle + (i - (s.count - 1) / 2) * (slot.evolved ? 0.1 : 0.14);
         this.projectiles.push({
           kind: 'pencil',
+          sourceWeapon: 'pencil',
+          evolved: slot.evolved,
           x: this.player.x,
           y: this.player.y,
           vx: Math.cos(a) * s.speed,
@@ -1096,6 +1539,8 @@ export class SurvivorEngine {
         const a = baseAngle + (i - (s.count - 1) / 2) * 0.11;
         this.projectiles.push({
           kind: 'staple',
+          sourceWeapon: 'stapler',
+          evolved: slot.evolved,
           x: this.player.x,
           y: this.player.y,
           vx: Math.cos(a) * s.speed,
@@ -1118,7 +1563,8 @@ export class SurvivorEngine {
     } else if (slot.id === 'scissors') {
       const baseAngle = this.player.lastMoveAngle;
       const dirs = s.count >= 2 ? [baseAngle, baseAngle + Math.PI] : [baseAngle];
-      const arc = 1.45;
+      const arc = slot.evolved ? 2.3 : 1.45;
+      const rad = s.radius * areaMult;
       this.audio.play('scissor');
       for (const dir of dirs) {
         this.slashEffects.push({
@@ -1126,27 +1572,32 @@ export class SurvivorEngine {
           y: this.player.y,
           angle: dir,
           arc,
-          radius: s.radius,
+          radius: rad,
           life: s.duration,
           maxLife: s.duration,
+          evolved: slot.evolved,
         });
         const list = [...this.enemies];
         for (const e of list) {
           const dx = e.x - this.player.x;
           const dy = e.y - this.player.y;
           const d = Math.hypot(dx, dy);
-          if (d <= s.radius + e.radius) {
+          if (d <= rad + e.radius) {
             const ang = Math.atan2(dy, dx);
             if (Math.abs(normalizeAngle(ang - dir)) <= arc / 2 + 0.18) {
-              this.damageEnemy(e, dmg, Math.cos(ang) * 280, Math.sin(ang) * 280);
+              this.damageEnemy(e, dmg, Math.cos(ang) * (slot.evolved ? 380 : 280), Math.sin(ang) * (slot.evolved ? 380 : 280), 'scissors');
             }
           }
+        }
+        const cart = this.campusEvent?.lunchCart;
+        if (cart && Math.hypot(cart.x - this.player.x, cart.y - this.player.y) <= rad + cart.radius) {
+          this.damageLunchCart(dmg);
         }
         for (const dk of [...this.obstacles]) {
           if (!dk.solid) continue;
           const dcx = dk.x + dk.w / 2 - this.player.x;
           const dcy = dk.y + dk.h / 2 - this.player.y;
-          if (Math.hypot(dcx, dcy) <= s.radius + Math.max(dk.w, dk.h) * 0.48) {
+          if (Math.hypot(dcx, dcy) <= rad + Math.max(dk.w, dk.h) * 0.48) {
             const ang = Math.atan2(dcy, dcx);
             if (Math.abs(normalizeAngle(ang - dir)) <= arc / 2 + 0.25) {
               this.damageDesk(dk, dmg * 0.9);
@@ -1164,6 +1615,8 @@ export class SurvivorEngine {
           : this.player.lastMoveAngle + i * 0.5;
         this.projectiles.push({
           kind: 'compass',
+          sourceWeapon: 'compass',
+          evolved: slot.evolved,
           x: this.player.x,
           y: this.player.y,
           vx: Math.cos(a) * s.speed,
@@ -1185,42 +1638,64 @@ export class SurvivorEngine {
       this.audio.play('shoot');
     } else if (slot.id === 'tape') {
       this.audio.play('tape');
+      const rad = s.radius * areaMult;
       for (let i = 0; i < s.count; i++) {
         const ang = randomRange(0, Math.PI * 2);
         const distOff = i === 0 ? 18 : randomRange(45, 95);
         this.tapeTraps.push({
+          sourceWeapon: 'tape',
+          evolved: slot.evolved,
           x: clamp(this.player.x + Math.cos(ang) * distOff, 60, WORLD_W - 60),
           y: clamp(this.player.y + Math.sin(ang) * distOff, 60, WORLD_H - 60),
           angle: randomRange(0, Math.PI),
-          width: s.radius * 1.9,
-          height: 24,
-          radius: s.radius * 0.85,
+          width: rad * 1.9,
+          height: slot.evolved ? 30 : 24,
+          radius: rad * 0.85,
           damage: dmg,
           life: s.duration,
           maxLife: s.duration,
           tickTimer: 0.1,
         });
       }
-      while (this.tapeTraps.length > 18) this.tapeTraps.shift();
+      while (this.tapeTraps.length > 20) this.tapeTraps.shift();
     } else if (slot.id === 'protractor') {
       const target = this.findNearestEnemy(680);
       const dir = target
         ? Math.atan2(target.y - this.player.y, target.x - this.player.x)
         : this.player.lastMoveAngle;
-      const arcDeg = slot.level === 5 ? 360 : slot.level === 4 ? 300 : slot.level === 3 ? 240 : 180;
+      const arcDeg = slot.evolved || slot.level === 5 ? 360 : slot.level === 4 ? 300 : slot.level === 3 ? 240 : 180;
+      const rad = s.radius * areaMult;
       this.audio.play('wave');
       this.waveEffects.push({
+        sourceWeapon: 'protractor',
+        evolved: slot.evolved,
         x: this.player.x,
         y: this.player.y,
         angle: dir,
         arc: (arcDeg * Math.PI) / 180,
         radius: 16,
-        maxRadius: s.radius,
+        maxRadius: rad,
         damage: dmg,
         life: s.duration,
         maxLife: s.duration,
         hitIds: new Set(),
       });
+      if (slot.evolved) {
+        this.waveEffects.push({
+          sourceWeapon: 'protractor',
+          evolved: true,
+          x: this.player.x,
+          y: this.player.y,
+          angle: dir,
+          arc: Math.PI * 2,
+          radius: 10,
+          maxRadius: rad * 0.68,
+          damage: dmg * 0.72,
+          life: s.duration * 0.78,
+          maxLife: s.duration * 0.78,
+          hitIds: new Set(),
+        });
+      }
     } else if (slot.id === 'ruler') {
       const target = this.findNearestEnemy(700);
       const baseAngle = target
@@ -1230,17 +1705,19 @@ export class SurvivorEngine {
         const a = baseAngle + (i - (s.count - 1) / 2) * 0.42;
         this.projectiles.push({
           kind: 'ruler',
+          sourceWeapon: 'ruler',
+          evolved: slot.evolved,
           x: this.player.x,
           y: this.player.y,
           vx: Math.cos(a) * s.speed,
           vy: Math.sin(a) * s.speed,
-          radius: s.radius,
+          radius: s.radius * areaMult,
           damage: dmg,
           pierce: s.pierce,
           life: s.duration,
           maxLife: s.duration,
           angle: a,
-          spin: 15,
+          spin: slot.evolved ? 22 : 15,
           returning: false,
           bouncesLeft: 0,
           aoeRadius: 0,
@@ -1256,6 +1733,7 @@ export class SurvivorEngine {
           Math.abs(e.y - this.player.y) < this.worldViewH * 0.52
       );
       if (visible.length === 0) return;
+      const rad = s.radius * areaMult;
       this.audio.play('lightning');
       for (let i = 0; i < s.count; i++) {
         const pickEnemy = visible[Math.floor(Math.random() * visible.length)];
@@ -1270,15 +1748,43 @@ export class SurvivorEngine {
             y: ty - 280 * (1 - t),
           });
         }
-        this.lightnings.push({ x: tx, y: ty, radius: s.radius, life: 0.32, maxLife: 0.32, points });
-        const hitList = [...this.enemies];
-        for (const e of hitList) {
-          if (Math.hypot(e.x - tx, e.y - ty) <= s.radius + e.radius) {
-            this.damageEnemy(e, dmg, 0, 0);
+        this.lightnings.push({ x: tx, y: ty, radius: rad, life: 0.34, maxLife: 0.34, points, evolved: slot.evolved });
+        const hitIds = new Set<number>();
+        for (const e of [...this.enemies]) {
+          if (Math.hypot(e.x - tx, e.y - ty) <= rad + e.radius) {
+            hitIds.add(e.id);
+            this.damageEnemy(e, dmg, 0, 0, 'lightning');
+          }
+        }
+        // Evolved lightning chains to 2 nearby enemies!
+        if (slot.evolved) {
+          let cx = tx;
+          let cy = ty;
+          for (let chain = 0; chain < 2; chain++) {
+            const nxt = this.findNearestFrom(cx, cy, 210, hitIds);
+            if (!nxt) break;
+            hitIds.add(nxt.id);
+            this.lightnings.push({
+              x: nxt.x,
+              y: nxt.y,
+              radius: rad * 0.65,
+              life: 0.28,
+              maxLife: 0.28,
+              points: [
+                { x: cx, y: cy },
+                { x: (cx + nxt.x) / 2 + randomRange(-18, 18), y: (cy + nxt.y) / 2 + randomRange(-18, 18) },
+                { x: nxt.x, y: nxt.y },
+              ],
+              evolved: true,
+            });
+            this.damageEnemy(nxt, dmg * 0.72, 0, 0, 'lightning');
+            cx = nxt.x;
+            cy = nxt.y;
           }
         }
       }
     } else if (slot.id === 'inkbomb') {
+      const rad = s.radius * areaMult;
       for (let i = 0; i < s.count; i++) {
         const target = this.enemies[Math.floor(Math.random() * Math.min(this.enemies.length, 16))];
         const tx = target
@@ -1290,6 +1796,8 @@ export class SurvivorEngine {
         const flight = 0.52;
         this.projectiles.push({
           kind: 'inkbomb',
+          sourceWeapon: 'inkbomb',
+          evolved: slot.evolved,
           x: this.player.x,
           y: this.player.y,
           vx: (tx - this.player.x) / flight,
@@ -1303,7 +1811,7 @@ export class SurvivorEngine {
           spin: 9,
           returning: false,
           bouncesLeft: 0,
-          aoeRadius: s.radius,
+          aoeRadius: rad,
           puddleDuration: s.duration,
           hitIds: new Set(),
         });
@@ -1318,6 +1826,7 @@ export class SurvivorEngine {
     for (const wid of ALL_WEAPON_IDS) {
       const existing = this.weapons.find((w) => w.id === wid);
       const meta = WEAPON_MAP[wid];
+      const evoPassiveName = PASSIVE_MAP[meta.evolution.passiveId].name;
       if (!existing && this.weapons.length < MAX_WEAPONS) {
         pool.push({
           category: 'weapon',
@@ -1330,7 +1839,7 @@ export class SurvivorEngine {
           desc: `${meta.role}｜${meta.levels[0].desc}`,
           accent: meta.color,
         });
-      } else if (existing && existing.level < MAX_ITEM_LEVEL) {
+      } else if (existing && !existing.evolved && existing.level < MAX_ITEM_LEVEL) {
         pool.push({
           category: 'weapon',
           id: wid,
@@ -1341,6 +1850,10 @@ export class SurvivorEngine {
           nextLevel: existing.level + 1,
           desc: meta.levels[existing.level].desc,
           accent: meta.color,
+          evoHint:
+            existing.level === MAX_ITEM_LEVEL - 1
+              ? `✨ 搭配「${evoPassiveName}」可開寶箱進化：${meta.evolution.icon} ${meta.evolution.name}`
+              : undefined,
         });
       }
     }
@@ -1348,6 +1861,12 @@ export class SurvivorEngine {
     for (const pid of ALL_PASSIVE_IDS) {
       const existing = this.passives.find((p) => p.id === pid);
       const meta = PASSIVE_MAP[pid];
+      const matchingEvo = this.weapons.find(
+        (w) => !w.evolved && WEAPON_MAP[w.id].evolution.passiveId === pid
+      );
+      const evoHint = matchingEvo
+        ? `✨ 可進化：${WEAPON_MAP[matchingEvo.id].evolution.icon} ${WEAPON_MAP[matchingEvo.id].evolution.name}`
+        : undefined;
       if (!existing) {
         pool.push({
           category: 'passive',
@@ -1359,6 +1878,7 @@ export class SurvivorEngine {
           nextLevel: 1,
           desc: meta.perLevelDesc,
           accent: meta.color,
+          evoHint,
         });
       } else if (existing.level < MAX_ITEM_LEVEL) {
         pool.push({
@@ -1371,6 +1891,7 @@ export class SurvivorEngine {
           nextLevel: existing.level + 1,
           desc: meta.perLevelDesc,
           accent: meta.color,
+          evoHint,
         });
       }
     }
@@ -1379,11 +1900,13 @@ export class SurvivorEngine {
       const j = Math.floor(Math.random() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
     }
-    return pool.slice(0, 3);
+    return pool.slice(0, this.characterId === 'nerd' ? 4 : 3);
   }
 
   private gainXp(amount: number): void {
-    const gain = Math.max(1, Math.round(amount * this.meta.computeBonuses().xpMult));
+    const nerdMult = this.characterId === 'nerd' ? 1.25 : 1;
+    const bellMult = this.campusEvent?.kind === 'bellRush' ? 2 : 1;
+    const gain = Math.max(1, Math.round(amount * this.meta.computeBonuses().xpMult * nerdMult * bellMult));
     this.player.xp += gain;
     if (this.player.xp >= this.player.xpToNext) {
       this.player.xp -= this.player.xpToNext;
@@ -1406,15 +1929,114 @@ export class SurvivorEngine {
     if (this.player.invulnTimer > 0 || this.phase !== 'playing') return;
     const dmg = Math.max(1, Math.round(rawAmount - this.getArmorFlat()));
     this.player.hp = Math.max(0, this.player.hp - dmg);
+    this.runDamageTaken += dmg;
     this.player.invulnTimer = 0.55;
     this.player.hurtFlash = 0.16;
     this.audio.play('hurt');
     this.addShake(7, 0.22);
     this.spawnFloatText(this.player.x, this.player.y - 28, `-${dmg}`, '#ef4444', 21);
 
+    // Sleeper character unleashes wake-up shockwave when hit!
+    if (this.characterId === 'sleeper') {
+      this.spawnFloatText(this.player.x, this.player.y - 48, '💢 起床氣震波！', '#a855f7', 21);
+      this.waveEffects.push({
+        sourceWeapon: 'eraser',
+        evolved: true,
+        x: this.player.x,
+        y: this.player.y,
+        angle: 0,
+        arc: Math.PI * 2,
+        radius: 16,
+        maxRadius: 165,
+        damage: 38 * this.getDamageMult(),
+        life: 0.36,
+        maxLife: 0.36,
+        hitIds: new Set(),
+      });
+    }
+
     if (this.player.hp <= 0) {
       this.finishRun(false);
     }
+  }
+
+  private triggerCampusEvent(): void {
+    const pool: CampusEventKind[] = ['bellRush', 'popQuiz', 'lunchCart', 'cleaningSweep'];
+    const choices = pool.filter((k) => k !== this.lastEventKind);
+    const kind = choices[Math.floor(Math.random() * choices.length)];
+    this.lastEventKind = kind;
+    this.audio.play('schoolBell');
+
+    if (kind === 'bellRush') {
+      this.campusEvent = {
+        kind,
+        title: '🔔 下課鐘響！暴走時間',
+        subtitle: '15s 內全場經驗與金幣 2 倍，但小怪加速！',
+        timeLeft: 15,
+        maxTime: 15,
+      };
+    } else if (kind === 'popQuiz') {
+      const q = QUIZ_BANK[Math.floor(Math.random() * QUIZ_BANK.length)];
+      const labels: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
+      const baseAngle = randomRange(0, Math.PI * 2);
+      const circles = labels.map((label, idx) => {
+        const ang = baseAngle + (idx * Math.PI * 2) / 3;
+        return {
+          label,
+          text: q.opts[idx],
+          x: clamp(this.player.x + Math.cos(ang) * 230, 160, WORLD_W - 160),
+          y: clamp(this.player.y + Math.sin(ang) * 200, 160, WORLD_H - 160),
+          radius: 72,
+          correct: idx === q.correct,
+          holdTimer: 0,
+        };
+      });
+      this.campusEvent = {
+        kind,
+        title: '📝 突擊小考！快站進正確答案圈',
+        subtitle: q.q,
+        timeLeft: 14,
+        maxTime: 14,
+        quizQuestion: q.q,
+        quizCircles: circles,
+      };
+    } else if (kind === 'lunchCart') {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const sx = clamp(this.player.x + side * (this.worldViewW * 0.42), 140, WORLD_W - 140);
+      const sy = clamp(this.player.y + randomRange(-160, 160), 140, WORLD_H - 140);
+      this.campusEvent = {
+        kind,
+        title: '🍱 營養午餐推車經過！',
+        subtitle: '快打破餐車，搶雞腿與攻速 Buff！',
+        timeLeft: 18,
+        maxTime: 18,
+        lunchCart: {
+          x: sx,
+          y: sy,
+          vx: -side * 72,
+          vy: randomRange(-18, 18),
+          hp: Math.round(190 * this.stage.hpScale),
+          maxHp: Math.round(190 * this.stage.hpScale),
+          radius: 36,
+          hitFlash: 0,
+        },
+      };
+    } else {
+      const y1 = clamp(this.player.y - 135, 160, WORLD_H - 160);
+      const y2 = clamp(this.player.y + 135, 160, WORLD_H - 160);
+      this.campusEvent = {
+        kind,
+        title: '🧹 大掃除時間！巨型掃把來襲',
+        subtitle: '快用滑行穿過紅區或閃避橫掃浪潮！',
+        timeLeft: 8.5,
+        maxTime: 8.5,
+        sweeps: [
+          { x: this.camX - 180, y: y1, vx: 680, vy: 0, w: 120, h: 110, telegraph: 2.2, hitPlayer: false },
+          { x: this.camX + this.worldViewW + 180, y: y2, vx: -680, vy: 0, w: 120, h: 110, telegraph: 2.2, hitPlayer: false },
+        ],
+      };
+    }
+    this.emitHud();
   }
 
   private update(dt: number): void {
@@ -1439,6 +2061,42 @@ export class SurvivorEngine {
     }
     if (this.player.invulnTimer > 0) this.player.invulnTimer = Math.max(0, this.player.invulnTimer - dt);
     if (this.player.hurtFlash > 0) this.player.hurtFlash = Math.max(0, this.player.hurtFlash - dt);
+    if (this.coinHasteTimer > 0) this.coinHasteTimer = Math.max(0, this.coinHasteTimer - dt);
+    if (this.speedBuffTimer > 0) this.speedBuffTimer = Math.max(0, this.speedBuffTimer - dt);
+    if (this.cartHasteTimer > 0) this.cartHasteTimer = Math.max(0, this.cartHasteTimer - dt);
+
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.comboCount = 0;
+    }
+    if (this.feverTimer > 0) {
+      this.feverTimer -= dt;
+      this.feverGhostTimer -= dt;
+      if (this.feverGhostTimer <= 0) {
+        this.feverGhostTimer = 0.08;
+        this.dashGhosts.push({
+          x: this.player.x,
+          y: this.player.y,
+          facing: this.player.facing,
+          animPhase: this.player.animPhase,
+          life: 0.26,
+          maxLife: 0.26,
+          color: FEVER_COLORS[Math.floor(this.time * 12) % FEVER_COLORS.length],
+        });
+      }
+      if (this.feverTimer <= 0) {
+        this.feverTimer = 0;
+        this.audio.setFeverMode(false);
+      }
+    }
+
+    if (this.achievementToast) {
+      this.achievementToast.timer -= dt;
+      if (this.achievementToast.timer <= 0) {
+        this.achievementToast = null;
+        this.emitHud();
+      }
+    }
 
     const regen = this.getRegenPerSec();
     if (regen > 0 && this.player.hp < this.player.maxHp) {
@@ -1564,7 +2222,11 @@ export class SurvivorEngine {
           this.vaultingDesk = true;
           if (this.vaultMsgCooldown <= 0) {
             this.vaultMsgCooldown = 0.65;
+            this.runDeskVaults++;
             this.spawnFloatText(this.player.x, this.player.y - 34, '翻桌！', '#38bdf8', 19);
+            if (this.runDeskVaults >= 12) {
+              this.tryUnlockAchievement('deskParkour');
+            }
           }
         }
       }
@@ -1664,9 +2326,10 @@ export class SurvivorEngine {
           const spd = Math.hypot(fp.vx, fp.vy) || 1;
           this.audio.play('bowling');
           this.damageEnemy(e, 75 * this.getDamageMult(), (fp.vx / spd) * 340, (fp.vy / spd) * 340);
-          if (fp.hitIds.size >= 3) {
-            this.spawnFloatText(e.x, e.y - 26, '🎳 全倒！', '#facc15', 22);
-          }
+      if (fp.hitIds.size >= 3) {
+        this.spawnFloatText(e.x, e.y - 26, '🎳 全倒！', '#facc15', 22);
+        this.tryUnlockAchievement('bowlingPro');
+      }
         }
       }
       for (const ob of [...this.obstacles]) {
@@ -1685,14 +2348,122 @@ export class SurvivorEngine {
     }
 
     if (Math.hypot(this.player.vx, this.player.vy) > 10) {
+      this.idleTimer = 0;
       if (this.player.dashTimer <= 0) {
         this.player.lastMoveAngle = Math.atan2(this.player.vy, this.player.vx);
       }
       if (Math.abs(this.player.vx) > 6) {
         this.player.facing = this.player.vx > 0 ? 1 : -1;
       }
+    } else {
+      this.idleTimer += dt;
     }
     this.player.animPhase += dt * (Math.hypot(this.player.vx, this.player.vy) > 10 ? 11 : 3);
+
+    // Update lab hazard zones (fire & acid)
+    for (let i = this.hazardZones.length - 1; i >= 0; i--) {
+      const hz = this.hazardZones[i];
+      hz.life -= dt;
+      hz.tickTimer -= dt;
+      if (hz.tickTimer <= 0) {
+        hz.tickTimer = 0.42;
+        if (hz.hurtsPlayer && Math.hypot(this.player.x - hz.x, this.player.y - hz.y) <= hz.radius) {
+          this.hurtPlayer(hz.damage);
+        }
+        for (const e of [...this.enemies]) {
+          if (Math.hypot(e.x - hz.x, e.y - hz.y) <= hz.radius + e.radius * 0.6) {
+            this.damageEnemy(e, hz.hurtsPlayer ? hz.damage * 0.35 : hz.damage, 0, 0);
+            if (hz.kind === 'acid') {
+              e.slowTimer = Math.max(e.slowTimer, 0.7);
+              e.slowFactor = Math.min(e.slowFactor, 0.55);
+            }
+          }
+        }
+      }
+      if (hz.life <= 0) this.hazardZones.splice(i, 1);
+    }
+
+    // Update Campus Broadcast Events
+    if (!this.campusEvent && (!this.finalBossSpawned || this.stage.isEndless)) {
+      this.campusEventTimer -= dt;
+      if (this.campusEventTimer <= 0) {
+        this.campusEventTimer = randomRange(75, 92);
+        this.triggerCampusEvent();
+      }
+    } else if (this.campusEvent) {
+      const ev = this.campusEvent;
+      ev.timeLeft -= dt;
+
+      if (ev.kind === 'popQuiz' && ev.quizCircles) {
+        for (const c of ev.quizCircles) {
+          const inside = Math.hypot(this.player.x - c.x, this.player.y - c.y) <= c.radius;
+          if (inside) {
+            c.holdTimer += dt;
+            if (c.holdTimer >= 1.25) {
+              if (c.correct) {
+                this.audio.play('levelUp');
+                this.gainXp(120);
+                this.addFeverCharge(40);
+                this.spawnFloatText(this.player.x, this.player.y - 46, '💯 答對了！+120 XP', '#22c55e', 25);
+                for (const e of [...this.enemies]) {
+                  if (Math.hypot(e.x - this.player.x, e.y - this.player.y) <= 280) {
+                    const ang = Math.atan2(e.y - this.player.y, e.x - this.player.x);
+                    this.damageEnemy(e, 90 * this.getDamageMult(), Math.cos(ang) * 320, Math.sin(ang) * 320);
+                  }
+                }
+                this.tryUnlockAchievement('quizAce');
+              } else {
+                this.audio.play('hurt');
+                this.spawnFloatText(this.player.x, this.player.y - 46, '❌ 答錯罰寫！小怪來襲', '#ef4444', 22);
+                for (let k = 0; k < 4; k++) this.spawnRegularEnemy('runner');
+              }
+              this.campusEvent = null;
+              break;
+            }
+          } else {
+            c.holdTimer = Math.max(0, c.holdTimer - dt * 0.8);
+          }
+        }
+      }
+
+      if (this.campusEvent?.kind === 'lunchCart' && this.campusEvent.lunchCart) {
+        const cart = this.campusEvent.lunchCart;
+        if (cart.hitFlash > 0) cart.hitFlash = Math.max(0, cart.hitFlash - dt);
+        cart.x = clamp(cart.x + cart.vx * dt, 90, WORLD_W - 90);
+        cart.y = clamp(cart.y + cart.vy * dt, 90, WORLD_H - 90);
+        if (cart.x <= 95 || cart.x >= WORLD_W - 95) cart.vx = -cart.vx;
+      }
+
+      if (this.campusEvent?.kind === 'cleaningSweep' && this.campusEvent.sweeps) {
+        for (const sw of this.campusEvent.sweeps) {
+          if (sw.telegraph > 0) {
+            sw.telegraph -= dt;
+          } else {
+            sw.x += sw.vx * dt;
+            // Wipe enemy bullets & blast enemies in broom path
+            for (let bi = this.enemyBullets.length - 1; bi >= 0; bi--) {
+              const b = this.enemyBullets[bi];
+              if (Math.abs(b.x - sw.x) < sw.w * 0.6 && Math.abs(b.y - sw.y) < sw.h * 0.6) {
+                this.enemyBullets.splice(bi, 1);
+              }
+            }
+            for (const e of [...this.enemies]) {
+              if (Math.abs(e.x - sw.x) < sw.w * 0.6 + e.radius && Math.abs(e.y - sw.y) < sw.h * 0.6 + e.radius) {
+                this.damageEnemy(e, 240 * dt, sw.vx * 0.6, 0);
+              }
+            }
+            if (!sw.hitPlayer && Math.abs(this.player.x - sw.x) < sw.w * 0.5 && Math.abs(this.player.y - sw.y) < sw.h * 0.5) {
+              sw.hitPlayer = true;
+              this.hurtPlayer(20);
+            }
+          }
+        }
+      }
+
+      if (this.campusEvent && this.campusEvent.timeLeft <= 0) {
+        this.campusEvent = null;
+      }
+    }
 
     // Smooth camera follow
     const targetCamX =
@@ -1710,25 +2481,48 @@ export class SurvivorEngine {
     // Weapon cooldown ticks
     for (const w of this.weapons) {
       if (w.flashTimer > 0) w.flashTimer = Math.max(0, w.flashTimer - dt);
-      const s = WEAPON_MAP[w.id].levels[w.level - 1];
+      const s = this.getWeaponStats(w);
       w.maxCooldown = s.cooldown * this.getCooldownMult();
 
       if (w.id === 'eraser') {
+        const orbitR = s.radius * this.getAreaMult();
+        if (w.evolved) {
+          w.activeTimer = 999;
+          w.maxActive = 999;
+          w.cooldownTimer = 0;
+          w.orbitAngle += s.speed * dt;
+          for (let i = 0; i < s.count; i++) {
+            const a = w.orbitAngle + (i * Math.PI * 2) / s.count;
+            const ex = this.player.x + Math.cos(a) * orbitR;
+            const ey = this.player.y + Math.sin(a) * orbitR;
+            for (const e of [...this.enemies]) {
+              if (e.eraserHitCooldown > 0) continue;
+              if (Math.hypot(e.x - ex, e.y - ey) < e.radius + 18) {
+                e.eraserHitCooldown = 0.24;
+                e.slowTimer = Math.max(e.slowTimer, 0.7);
+                e.slowFactor = Math.min(e.slowFactor, 0.6);
+                const ang = Math.atan2(e.y - this.player.y, e.x - this.player.x);
+                this.damageEnemy(e, s.damage * this.getDamageMult(), Math.cos(ang) * 280, Math.sin(ang) * 280, 'eraser');
+              }
+            }
+          }
+          continue;
+        }
         w.maxActive = s.duration;
         if (w.activeTimer > 0) {
           w.activeTimer -= dt;
           w.orbitAngle += s.speed * dt;
           for (let i = 0; i < s.count; i++) {
             const a = w.orbitAngle + (i * Math.PI * 2) / s.count;
-            const ex = this.player.x + Math.cos(a) * s.radius;
-            const ey = this.player.y + Math.sin(a) * s.radius;
+            const ex = this.player.x + Math.cos(a) * orbitR;
+            const ey = this.player.y + Math.sin(a) * orbitR;
             const list = [...this.enemies];
             for (const e of list) {
               if (e.eraserHitCooldown > 0) continue;
               if (Math.hypot(e.x - ex, e.y - ey) < e.radius + 16) {
                 e.eraserHitCooldown = 0.28;
                 const ang = Math.atan2(e.y - this.player.y, e.x - this.player.x);
-                this.damageEnemy(e, s.damage * this.getDamageMult(), Math.cos(ang) * 240, Math.sin(ang) * 240);
+                this.damageEnemy(e, s.damage * this.getDamageMult(), Math.cos(ang) * 240, Math.sin(ang) * 240, 'eraser');
               }
             }
           }
@@ -1754,24 +2548,21 @@ export class SurvivorEngine {
       }
     }
 
-    // Regular enemy spawning (slower during Final Boss showdown)
+    // Regular enemy spawning (slower during Final Boss showdown; faster during Bell Rush!)
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       const progress = Math.min(1, this.elapsed / this.stage.durationSec);
-      const batch = this.finalBossSpawned
+      const isBell = this.campusEvent?.kind === 'bellRush';
+      const batch = this.finalBossSpawned && !this.stage.isEndless
         ? 1
-        : progress > 0.68
-          ? 3
-          : progress > 0.28
-            ? 2
-            : 1;
+        : (progress > 0.68 ? 3 : progress > 0.28 ? 2 : 1) + (isBell ? 1 : 0);
       for (let i = 0; i < batch; i++) this.spawnRegularEnemy();
-      this.spawnTimer = this.finalBossSpawned
+      this.spawnTimer = this.finalBossSpawned && !this.stage.isEndless
         ? 1.9
-        : Math.max(0.45, 1.38 - progress * 0.65 - this.stage.difficulty * 0.08);
+        : Math.max(0.32, (1.38 - progress * 0.65 - this.stage.difficulty * 0.08) * (isBell ? 0.68 : 1));
     }
 
-    // Stage Final Boss & Irregular Mid-Boss Spawner
+    // Stage Final Boss & Irregular Mid-Boss Spawner (Endless loops bosses forever!)
     const hasAnyBoss = this.enemies.some((e) => e.isBoss);
     if (this.bossWarningTimer > 0) {
       this.bossWarningTimer -= dt;
@@ -1779,14 +2570,14 @@ export class SurvivorEngine {
         this.bossWarningTimer = 0;
         this.spawnBoss(this.pendingBossKind, this.pendingIsStageBoss);
       }
-    } else if (!this.finalBossSpawned && this.elapsed >= this.stage.durationSec) {
+    } else if (!this.stage.isEndless && !this.finalBossSpawned && this.elapsed >= this.stage.durationSec) {
       this.finalBossSpawned = true;
       this.pendingBossKind = this.stage.finalBoss;
       this.pendingIsStageBoss = true;
       this.bossWarningTimer = 3.2;
       this.audio.play('bossWarn');
       this.emitHud();
-    } else if (!hasAnyBoss && !this.finalBossSpawned && this.elapsed < this.stage.durationSec - 40) {
+    } else if (!hasAnyBoss && (!this.finalBossSpawned || this.stage.isEndless) && (this.stage.isEndless || this.elapsed < this.stage.durationSec - 40)) {
       this.midBossTimer -= dt;
       if (this.midBossTimer <= 0) {
         const pool = this.stage.midBossPool;
@@ -1813,7 +2604,8 @@ export class SurvivorEngine {
       const d = Math.hypot(dx, dy) || 1;
       const nx = dx / d;
       const ny = dy / d;
-      const moveMult = e.isBoss ? Math.max(0.75, e.slowFactor) : e.slowFactor;
+      const bellSpeedMult = !e.isBoss && this.campusEvent?.kind === 'bellRush' ? 1.22 : 1;
+      const moveMult = (e.isBoss ? Math.max(0.75, e.slowFactor) : e.slowFactor) * bellSpeedMult;
 
       if (e.isBoss) {
         if (e.stunTimer > 0) {
@@ -1824,7 +2616,10 @@ export class SurvivorEngine {
           e.telegraphTimer -= dt;
           if (
             e.telegraphTimer <= 0 &&
-            (e.bossKind === 'bully' || e.bossKind === 'homeroom' || e.bossKind === 'principal')
+            (e.bossKind === 'bully' ||
+              e.bossKind === 'homeroom' ||
+              e.bossKind === 'auntie' ||
+              e.bossKind === 'principal')
           ) {
             e.dashTimer = 0.54;
             e.dashVx = Math.cos(e.telegraphAngle) * 440;
@@ -1843,6 +2638,10 @@ export class SurvivorEngine {
               this.destroyDesk(dk, true);
               e.dashTimer = 0;
               e.stunTimer = isShelf ? 2.0 : 1.6;
+              this.runBossDeskCrashes++;
+              if (this.runBossDeskCrashes >= 2) {
+                this.tryUnlockAchievement('bossBonk');
+              }
               this.damageEnemy(e, Math.round(e.maxHp * (isShelf ? 0.06 : 0.05)), 0, 0);
               this.spawnFloatText(e.x, e.y - e.radius - 28, isShelf ? '💫 撞櫃暈眩！' : '💫 撞桌暈眩！', '#facc15', 22);
               break;
@@ -1936,6 +2735,53 @@ export class SurvivorEngine {
                 this.spawnRegularEnemy('runner', {
                   x: clamp(e.x + randomRange(-50, 50), 40, WORLD_W - 40),
                   y: clamp(e.y + randomRange(-50, 50), 40, WORLD_H - 40),
+                });
+              }
+            } else if (e.bossKind === 'auntie') {
+              const aim = Math.atan2(dy, dx);
+              if (Math.random() < 0.5) {
+                e.telegraphTimer = 0.8;
+                e.telegraphAngle = aim;
+              } else {
+                this.audio.play('bossShoot');
+                for (let k = -3; k <= 3; k++) {
+                  const a = aim + k * 0.2;
+                  this.enemyBullets.push({
+                    x: e.x,
+                    y: e.y,
+                    vx: Math.cos(a) * 245,
+                    vy: Math.sin(a) * 245,
+                    radius: 8,
+                    damage: 16,
+                    life: 2.9,
+                    color: '#be185d',
+                  });
+                }
+              }
+            } else if (e.bossKind === 'science') {
+              const aim = Math.atan2(dy, dx);
+              this.beams.push({
+                x: e.x,
+                y: e.y,
+                angle: aim,
+                length: 620,
+                width: 28,
+                telegraph: 0.9,
+                fireTimer: 0.35,
+                damage: 22,
+                hitPlayer: false,
+              });
+              for (let k = 0; k < 2; k++) {
+                this.hazardZones.push({
+                  kind: 'acid',
+                  x: clamp(this.player.x + randomRange(-150, 150), 90, WORLD_W - 90),
+                  y: clamp(this.player.y + randomRange(-130, 130), 90, WORLD_H - 90),
+                  radius: 88,
+                  damage: 14,
+                  life: 4.5,
+                  maxLife: 4.5,
+                  tickTimer: 0.65,
+                  hurtsPlayer: true,
                 });
               }
             } else if (e.bossKind === 'principal') {
@@ -2128,7 +2974,7 @@ export class SurvivorEngine {
           const ang = Math.atan2(dy, dx);
           if (wv.arc >= Math.PI * 1.99 || Math.abs(normalizeAngle(ang - wv.angle)) <= wv.arc / 2) {
             wv.hitIds.add(e.id);
-            this.damageEnemy(e, wv.damage, Math.cos(ang) * 140, Math.sin(ang) * 140);
+            this.damageEnemy(e, wv.damage, Math.cos(ang) * 140, Math.sin(ang) * 140, wv.sourceWeapon);
           }
         }
       }
@@ -2167,19 +3013,21 @@ export class SurvivorEngine {
           this.audio.play('bomb');
           this.spawnParticles(p.x, p.y, this.stage.darkTheme ? '#c4b5fd' : '#0f172a', 18, 210);
           this.inkPuddles.push({
+            sourceWeapon: p.sourceWeapon,
             x: p.x,
             y: p.y,
             radius: p.aoeRadius,
-            damage: p.damage * 0.34,
+            damage: p.damage * (p.evolved ? 0.48 : 0.34),
             life: p.puddleDuration,
             maxLife: p.puddleDuration,
             tickTimer: 0.15,
+            pullForce: p.evolved ? 155 : 0,
           });
           while (this.inkPuddles.length > 14) this.inkPuddles.shift();
           const hitList = [...this.enemies];
           for (const e of hitList) {
             if (Math.hypot(e.x - p.x, e.y - p.y) <= p.aoeRadius + e.radius) {
-              this.damageEnemy(e, p.damage, 0, 0);
+              this.damageEnemy(e, p.damage, 0, 0, p.sourceWeapon);
             }
           }
           for (const dk of [...this.obstacles]) {
@@ -2236,6 +3084,20 @@ export class SurvivorEngine {
         }
         if (hitDeskRemoved) continue;
 
+        // Check lunchCart hit!
+        const cart = this.campusEvent?.lunchCart;
+        if (cart && !p.hitIds.has(-99999) && Math.hypot(cart.x - p.x, cart.y - p.y) <= p.radius + cart.radius) {
+          p.hitIds.add(-99999);
+          this.damageLunchCart(p.damage);
+          if (p.kind !== 'ruler') {
+            p.pierce--;
+            if (p.pierce <= 0) {
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+          }
+        }
+
         const hitList = [...this.enemies];
         let removed = false;
         for (const e of hitList) {
@@ -2243,7 +3105,7 @@ export class SurvivorEngine {
           if (Math.hypot(e.x - p.x, e.y - p.y) <= p.radius + e.radius) {
             p.hitIds.add(e.id);
             const len = Math.hypot(p.vx, p.vy) || 1;
-            this.damageEnemy(e, p.damage, (p.vx / len) * 130, (p.vy / len) * 130);
+            this.damageEnemy(e, p.damage, (p.vx / len) * 130, (p.vy / len) * 130, p.sourceWeapon);
 
             if (p.kind === 'staple') {
               e.slowTimer = Math.max(e.slowTimer, 0.65);
@@ -2292,8 +3154,8 @@ export class SurvivorEngine {
         for (const e of list) {
           if (Math.hypot(e.x - tr.x, e.y - tr.y) <= tr.radius + e.radius * 0.6) {
             e.slowTimer = Math.max(e.slowTimer, 0.85);
-            e.slowFactor = Math.min(e.slowFactor, 0.42);
-            this.damageEnemy(e, tr.damage, 0, 0);
+            e.slowFactor = Math.min(e.slowFactor, tr.evolved ? 0.28 : 0.42);
+            this.damageEnemy(e, tr.damage, 0, 0, tr.sourceWeapon);
           }
         }
       }
@@ -2303,13 +3165,25 @@ export class SurvivorEngine {
     for (let i = this.inkPuddles.length - 1; i >= 0; i--) {
       const pd = this.inkPuddles[i];
       pd.life -= dt;
+      if (pd.pullForce && pd.pullForce > 0) {
+        for (const e of this.enemies) {
+          if (e.isBoss) continue;
+          const dx = pd.x - e.x;
+          const dy = pd.y - e.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 10 && dist <= pd.radius * 1.35) {
+            e.x += (dx / dist) * pd.pullForce * dt;
+            e.y += (dy / dist) * pd.pullForce * dt;
+          }
+        }
+      }
       pd.tickTimer -= dt;
       if (pd.tickTimer <= 0) {
         pd.tickTimer = 0.42;
         const list = [...this.enemies];
         for (const e of list) {
           if (Math.hypot(e.x - pd.x, e.y - pd.y) <= pd.radius + e.radius * 0.6) {
-            this.damageEnemy(e, pd.damage, 0, 0);
+            this.damageEnemy(e, pd.damage, 0, 0, pd.sourceWeapon);
           }
         }
       }
@@ -2353,19 +3227,31 @@ export class SurvivorEngine {
         pk.x += (dx / d) * 460 * dt;
         pk.y += (dy / d) * 460 * dt;
       }
-      if (d < 24) {
+      if (d < (pk.kind === 'chest' ? 38 : 24)) {
         if (pk.kind === 'xp') {
           this.audio.play('xp');
           this.gainXp(pk.value);
         } else if (pk.kind === 'coin') {
-          const gained = Math.max(1, Math.round(pk.value * this.meta.computeBonuses().coinMult));
+          const tycoonMult = this.characterId === 'tycoon' ? 1.4 : 1;
+          const bellMult = this.campusEvent?.kind === 'bellRush' ? 2 : 1;
+          const gained = Math.max(
+            1,
+            Math.round(pk.value * this.meta.computeBonuses().coinMult * tycoonMult * bellMult)
+          );
           this.player.runCoins += gained;
+          if (this.characterId === 'tycoon') {
+            this.coinHasteTimer = 4.0;
+          }
           this.audio.play('coin');
           this.spawnFloatText(this.player.x, this.player.y - 24, `+${gained} 🪙`, '#eab308', 18);
         } else if (pk.kind === 'heal') {
           this.audio.play('heal');
           this.player.hp = Math.min(this.player.maxHp, this.player.hp + pk.value);
           this.spawnFloatText(this.player.x, this.player.y - 26, `+${pk.value} HP`, '#22c55e', 20);
+        } else if (pk.kind === 'chest') {
+          this.pickups.splice(i, 1);
+          this.openChest();
+          return;
         } else {
           this.audio.play('magnet');
           for (const other of this.pickups) {
@@ -2410,6 +3296,8 @@ export class SurvivorEngine {
       stage: this.stage,
       elapsed: this.elapsed,
       finalBossSpawned: this.finalBossSpawned,
+      characterId: this.characterId,
+      hatId: this.hatId,
       player: {
         hp: Math.ceil(this.player.hp),
         maxHp: this.player.maxHp,
@@ -2420,17 +3308,23 @@ export class SurvivorEngine {
         bossesKilled: this.player.bossesKilled,
         runCoins: this.player.runCoins,
       },
-      weapons: this.weapons.map((w) => ({
-        id: w.id,
-        name: WEAPON_MAP[w.id].name,
-        icon: WEAPON_MAP[w.id].icon,
-        level: w.level,
-        cooldownTimer: w.cooldownTimer,
-        maxCooldown: w.maxCooldown,
-        activeTimer: w.activeTimer,
-        maxActive: w.maxActive,
-        flashTimer: w.flashTimer,
-      })),
+      weapons: this.weapons.map((w) => {
+        const meta = WEAPON_MAP[w.id];
+        return {
+          id: w.id,
+          name: meta.name,
+          icon: meta.icon,
+          displayName: w.evolved ? meta.evolution.name : meta.name,
+          displayIcon: w.evolved ? meta.evolution.icon : meta.icon,
+          evolved: w.evolved,
+          level: w.evolved ? 6 : w.level,
+          cooldownTimer: w.cooldownTimer,
+          maxCooldown: w.maxCooldown,
+          activeTimer: w.activeTimer,
+          maxActive: w.maxActive,
+          flashTimer: w.flashTimer,
+        };
+      }),
       passives: this.passives.map((p) => ({
         id: p.id,
         name: PASSIVE_MAP[p.id].name,
@@ -2454,6 +3348,30 @@ export class SurvivorEngine {
         isStageBoss: this.pendingIsStageBoss,
       },
       levelUpChoices: this.levelUpChoices,
+      chestRewards: this.chestRewards,
+      fever: {
+        charge: this.feverCharge,
+        active: this.feverTimer > 0,
+        timeLeft: this.feverTimer,
+        maxTime: this.feverMaxTime,
+        combo: this.comboCount,
+      },
+      campusEvent: this.campusEvent
+        ? {
+            kind: this.campusEvent.kind,
+            title: this.campusEvent.title,
+            subtitle: this.campusEvent.subtitle,
+            timeLeft: this.campusEvent.timeLeft,
+          }
+        : null,
+      achievementToast: this.achievementToast
+        ? {
+            id: this.achievementToast.id,
+            name: this.achievementToast.name,
+            icon: this.achievementToast.icon,
+            rewardText: this.achievementToast.rewardText,
+          }
+        : null,
       stats: {
         damageMult: this.getDamageMult(),
         cooldownMult: this.getCooldownMult(),
@@ -2513,8 +3431,14 @@ export class SurvivorEngine {
       dashGhosts: this.dashGhosts,
       obstacles: this.obstacles,
       waterZones: this.waterZones,
+      hazardZones: this.hazardZones,
       flyingProps: this.flyingProps,
       vaultingDesk: this.vaultingDesk,
+      characterId: this.characterId,
+      hatId: this.hatId,
+      isNapping: this.isNapping(),
+      feverActive: this.feverTimer > 0,
+      campusEvent: this.campusEvent,
       landmarks: this.landmarks,
       joystick: this.joystick,
       isMenu: this.phase === 'menu' || this.phase === 'shop',

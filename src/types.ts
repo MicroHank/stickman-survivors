@@ -17,8 +17,23 @@ export type WeaponId =
 
 export type PassiveId = 'maxHp' | 'cooldown' | 'damage' | 'speed' | 'magnet' | 'regen';
 export type EnemyKind = 'grunt' | 'runner' | 'tank' | 'shooter' | 'bomber';
-export type BossKind = 'bully' | 'monitor' | 'homeroom' | 'dean' | 'instructor' | 'principal';
-export type StageId = 'notebook' | 'chalkboard' | 'blueprint' | 'exam';
+export type BossKind =
+  | 'bully'
+  | 'monitor'
+  | 'homeroom'
+  | 'dean'
+  | 'auntie'
+  | 'instructor'
+  | 'science'
+  | 'principal';
+export type StageId =
+  | 'notebook'
+  | 'chalkboard'
+  | 'coop'
+  | 'blueprint'
+  | 'lab'
+  | 'exam'
+  | 'endless';
 export type MetaUpgradeId =
   | 'maxHp'
   | 'damage'
@@ -29,7 +44,27 @@ export type MetaUpgradeId =
   | 'magnet'
   | 'greed';
 
-export type GamePhase = 'menu' | 'shop' | 'playing' | 'levelup' | 'paused' | 'victory' | 'gameover';
+export type CharacterId = 'default' | 'athlete' | 'nerd' | 'artist' | 'sleeper' | 'tycoon';
+export type HatId = 'none' | 'sunglasses' | 'afro' | 'gradcap' | 'crownMini';
+export type AchievementId =
+  | 'firstBlood'
+  | 'deskParkour'
+  | 'bossBonk'
+  | 'bowlingPro'
+  | 'evolveMaster'
+  | 'quizAce'
+  | 'feverManiac'
+  | 'noHitClear';
+
+export type GamePhase =
+  | 'menu'
+  | 'shop'
+  | 'playing'
+  | 'levelup'
+  | 'chest'
+  | 'paused'
+  | 'victory'
+  | 'gameover';
 
 export interface WeaponLevelStats {
   damage: number;
@@ -40,6 +75,14 @@ export interface WeaponLevelStats {
   duration: number;
   speed: number;
   desc: string;
+}
+
+export interface WeaponEvolutionSpec {
+  name: string;
+  icon: string;
+  passiveId: PassiveId;
+  color: string;
+  stats: WeaponLevelStats;
 }
 
 export interface WeaponMeta {
@@ -56,6 +99,7 @@ export interface WeaponMeta {
     WeaponLevelStats,
     WeaponLevelStats,
   ];
+  evolution: WeaponEvolutionSpec;
 }
 
 export interface PassiveMeta {
@@ -65,6 +109,33 @@ export interface PassiveMeta {
   color: string;
   summary: string;
   perLevelDesc: string;
+}
+
+export interface CharacterMeta {
+  id: CharacterId;
+  name: string;
+  icon: string;
+  cost: number;
+  color: string;
+  starterWeapon: WeaponId;
+  tagline: string;
+  perkDesc: string;
+}
+
+export interface HatMeta {
+  id: HatId;
+  name: string;
+  icon: string;
+  desc: string;
+}
+
+export interface AchievementMeta {
+  id: AchievementId;
+  name: string;
+  icon: string;
+  desc: string;
+  coinReward: number;
+  hatReward?: HatId;
 }
 
 export interface EnemyMeta {
@@ -104,6 +175,7 @@ export interface StageMeta {
   difficulty: 1 | 2 | 3 | 4;
   durationSec: number;
   darkTheme: boolean;
+  isEndless?: boolean;
   bgColor: string;
   gridColor: string;
   majorGridColor: string;
@@ -136,6 +208,13 @@ export interface MetaSaveData {
   coins: number;
   upgrades: Record<MetaUpgradeId, number>;
   clearedStages: StageId[];
+  unlockedCharacters: CharacterId[];
+  selectedCharacter: CharacterId;
+  unlockedHats: HatId[];
+  selectedHat: HatId;
+  unlockedAchievements: AchievementId[];
+  bestEndlessTime: number;
+  bestEndlessKills: number;
   totalKills: number;
   totalBosses: number;
   totalRuns: number;
@@ -153,6 +232,18 @@ export interface MetaBonuses {
   xpMult: number;
 }
 
+export interface WeaponDamageEntry {
+  id: WeaponId;
+  name: string;
+  icon: string;
+  evolved: boolean;
+  level: number;
+  damage: number;
+  dps: number;
+  pct: number;
+  color: string;
+}
+
 export interface RunSettlement {
   victory: boolean;
   stageName: string;
@@ -163,11 +254,16 @@ export interface RunSettlement {
   clearBonus: number;
   totalEarned: number;
   isFirstClear: boolean;
+  weaponStats: WeaponDamageEntry[];
+  newAchievements: AchievementId[];
+  isEndless?: boolean;
+  isNewEndlessRecord?: boolean;
 }
 
 export interface WeaponSlot {
   id: WeaponId;
   level: number;
+  evolved: boolean;
   cooldownTimer: number;
   maxCooldown: number;
   activeTimer: number;
@@ -214,6 +310,7 @@ export interface DashGhost {
   animPhase: number;
   life: number;
   maxLife: number;
+  color?: string;
 }
 
 export interface Enemy {
@@ -260,7 +357,10 @@ export type ObstacleKind =
   | 'watercooler'
   | 'trashcan'
   | 'springpad'
-  | 'dustcan';
+  | 'dustcan'
+  | 'vending'
+  | 'alcohollamp'
+  | 'beaker';
 
 export interface MapObstacle {
   id: number;
@@ -275,7 +375,7 @@ export interface MapObstacle {
   fragile: boolean;
   hitFlash: number;
   cooldown: number;
-  style: 'wood' | 'chalk' | 'drafting' | 'exam';
+  style: 'wood' | 'chalk' | 'drafting' | 'exam' | 'coop' | 'lab';
   seatNo?: number;
 }
 
@@ -286,6 +386,18 @@ export interface WaterZone {
   life: number;
   maxLife: number;
   healedPlayer: boolean;
+}
+
+export interface HazardZone {
+  kind: 'fire' | 'acid';
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  hurtsPlayer?: boolean;
 }
 
 export interface FlyingProp {
@@ -309,6 +421,8 @@ export interface PendingBlast {
 
 export interface Projectile {
   kind: 'pencil' | 'ruler' | 'inkbomb' | 'staple' | 'compass';
+  sourceWeapon: WeaponId;
+  evolved?: boolean;
   x: number;
   y: number;
   vx: number;
@@ -339,6 +453,7 @@ export interface EnemyBullet {
 }
 
 export interface InkPuddle {
+  sourceWeapon: WeaponId;
   x: number;
   y: number;
   radius: number;
@@ -346,9 +461,12 @@ export interface InkPuddle {
   life: number;
   maxLife: number;
   tickTimer: number;
+  pullForce?: number;
 }
 
 export interface TapeTrap {
+  sourceWeapon: WeaponId;
+  evolved?: boolean;
   x: number;
   y: number;
   angle: number;
@@ -369,9 +487,12 @@ export interface SlashFx {
   radius: number;
   life: number;
   maxLife: number;
+  evolved?: boolean;
 }
 
 export interface WaveFx {
+  sourceWeapon: WeaponId;
+  evolved?: boolean;
   x: number;
   y: number;
   angle: number;
@@ -403,10 +524,11 @@ export interface LightningFx {
   life: number;
   maxLife: number;
   points: Array<{ x: number; y: number }>;
+  evolved?: boolean;
 }
 
 export interface Pickup {
-  kind: 'xp' | 'coin' | 'heal' | 'magnet';
+  kind: 'xp' | 'coin' | 'heal' | 'magnet' | 'chest';
   x: number;
   y: number;
   value: number;
@@ -457,6 +579,62 @@ export interface WorldLandmark {
   text?: string;
 }
 
+export type CampusEventKind = 'bellRush' | 'popQuiz' | 'lunchCart' | 'cleaningSweep';
+
+export interface QuizCircle {
+  label: 'A' | 'B' | 'C';
+  text: string;
+  x: number;
+  y: number;
+  radius: number;
+  correct: boolean;
+  holdTimer: number;
+}
+
+export interface LunchCart {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  hitFlash: number;
+}
+
+export interface SweepWave {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  w: number;
+  h: number;
+  telegraph: number;
+  hitPlayer: boolean;
+}
+
+export interface CampusEventState {
+  kind: CampusEventKind;
+  title: string;
+  subtitle: string;
+  timeLeft: number;
+  maxTime: number;
+  quizQuestion?: string;
+  quizCircles?: QuizCircle[];
+  lunchCart?: LunchCart | null;
+  sweeps?: SweepWave[];
+}
+
+export interface ChestReward {
+  kind: 'evolve' | 'weapon' | 'passive' | 'coins';
+  id?: WeaponId | PassiveId;
+  name: string;
+  icon: string;
+  desc: string;
+  accent: string;
+  badge: string;
+}
+
 export interface UpgradeOption {
   category: 'weapon' | 'passive';
   id: WeaponId | PassiveId;
@@ -467,6 +645,7 @@ export interface UpgradeOption {
   nextLevel: number;
   desc: string;
   accent: string;
+  evoHint?: string;
 }
 
 export interface JoystickState {
@@ -487,6 +666,8 @@ export interface HudSnapshot {
   stage: StageMeta;
   elapsed: number;
   finalBossSpawned: boolean;
+  characterId: CharacterId;
+  hatId: HatId;
   player: {
     hp: number;
     maxHp: number;
@@ -501,6 +682,9 @@ export interface HudSnapshot {
     id: WeaponId;
     name: string;
     icon: string;
+    displayName: string;
+    displayIcon: string;
+    evolved: boolean;
     level: number;
     cooldownTimer: number;
     maxCooldown: number;
@@ -529,6 +713,26 @@ export interface HudSnapshot {
     isStageBoss: boolean;
   };
   levelUpChoices: UpgradeOption[];
+  chestRewards: ChestReward[];
+  fever: {
+    charge: number;
+    active: boolean;
+    timeLeft: number;
+    maxTime: number;
+    combo: number;
+  };
+  campusEvent: {
+    kind: CampusEventKind;
+    title: string;
+    subtitle: string;
+    timeLeft: number;
+  } | null;
+  achievementToast: {
+    id: AchievementId;
+    name: string;
+    icon: string;
+    rewardText: string;
+  } | null;
   stats: {
     damageMult: number;
     cooldownMult: number;
