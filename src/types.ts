@@ -403,6 +403,8 @@ export interface UpgradeOption {
 
 export interface JoystickState {
   active: boolean;
+  fixedMode: boolean;
+  radius: number;
   pointerId: number | null;
   originX: number;
   originY: number;

@@ -843,8 +843,8 @@ export function renderGameFrame(
   if (!state.isMenu) {
     drawOffscreenBossArrow(g, viewW, viewH, camX, camY, zoom, state.enemies, state.time);
     drawMinimap(g, viewW, viewH, state);
-    if (state.joystick.active) {
-      drawVirtualJoystick(g, state.joystick);
+    if (state.joystick.fixedMode || state.joystick.active) {
+      drawVirtualJoystick(g, state.joystick, state.stage.darkTheme);
     }
   }
 }
@@ -901,7 +901,11 @@ function drawMinimap(
   const size = isMobile ? 84 : 132;
   const pad = isMobile ? 10 : 12;
   const mx = viewW - size - pad;
-  const my = isMobile ? Math.max(100, viewH - size - 84) : 56;
+  const my = isMobile
+    ? viewH < 460
+      ? Math.max(92, viewH - size - 78)
+      : Math.max(106, viewH - size - 92)
+    : 56;
   const sx = size / WORLD_W;
   const sy = size / WORLD_H;
 
@@ -953,29 +957,80 @@ function drawMinimap(
   g.stroke();
 
   g.fillStyle = state.stage.darkTheme ? '#cbd5e1' : '#475569';
-  g.font = '800 9.5px system-ui, sans-serif';
+  g.font = '800 11.5px system-ui, sans-serif';
   g.textAlign = 'right';
   g.fillText(`${state.stage.icon} 3600²`, mx + size - 4, my + size - 4);
   g.restore();
 }
 
-function drawVirtualJoystick(g: CanvasRenderingContext2D, joy: JoystickState): void {
+function drawVirtualJoystick(
+  g: CanvasRenderingContext2D,
+  joy: JoystickState,
+  darkTheme: boolean
+): void {
+  const r = joy.radius || 46;
+  const knobTravel = Math.max(20, r - 16);
+  const kx = joy.originX + joy.dx * knobTravel;
+  const ky = joy.originY + joy.dy * knobTravel;
+
   g.save();
-  g.fillStyle = 'rgba(15, 23, 42, 0.16)';
-  g.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-  g.lineWidth = 2;
+  g.globalAlpha = joy.active ? 0.96 : joy.fixedMode ? 0.72 : 0.85;
+
+  // Outer pad circle
+  g.fillStyle = darkTheme ? 'rgba(15, 23, 42, 0.42)' : 'rgba(255, 255, 255, 0.56)';
+  g.strokeStyle = darkTheme ? 'rgba(248, 250, 252, 0.72)' : 'rgba(30, 41, 59, 0.55)';
+  g.lineWidth = 3;
   g.beginPath();
-  g.arc(joy.originX, joy.originY, 46, 0, Math.PI * 2);
+  g.arc(joy.originX, joy.originY, r, 0, Math.PI * 2);
   g.fill();
   g.stroke();
 
-  const kx = joy.originX + joy.dx * 34;
-  const ky = joy.originY + joy.dy * 34;
-  g.fillStyle = 'rgba(37, 99, 235, 0.65)';
-  g.strokeStyle = '#fff';
-  g.lineWidth = 2;
+  // Subtle cross guide lines
+  g.strokeStyle = darkTheme ? 'rgba(248, 250, 252, 0.22)' : 'rgba(30, 41, 59, 0.16)';
+  g.lineWidth = 1.5;
   g.beginPath();
-  g.arc(kx, ky, 18, 0, Math.PI * 2);
+  g.moveTo(joy.originX - r + 14, joy.originY);
+  g.lineTo(joy.originX + r - 14, joy.originY);
+  g.moveTo(joy.originX, joy.originY - r + 14);
+  g.lineTo(joy.originX, joy.originY + r - 14);
+  g.stroke();
+
+  // Cardinal direction triangles (Up, Down, Left, Right)
+  const arrowDist = r - 11;
+  const arrowSize = 6;
+  const dirs = [
+    { a: -Math.PI / 2, lit: joy.dy < -0.25 },
+    { a: Math.PI / 2, lit: joy.dy > 0.25 },
+    { a: Math.PI, lit: joy.dx < -0.25 },
+    { a: 0, lit: joy.dx > 0.25 },
+  ];
+  for (const d of dirs) {
+    g.save();
+    g.translate(
+      joy.originX + Math.cos(d.a) * arrowDist,
+      joy.originY + Math.sin(d.a) * arrowDist
+    );
+    g.rotate(d.a);
+    g.fillStyle = d.lit
+      ? '#2563eb'
+      : darkTheme
+        ? 'rgba(248, 250, 252, 0.72)'
+        : 'rgba(30, 41, 59, 0.55)';
+    g.beginPath();
+    g.moveTo(arrowSize, 0);
+    g.lineTo(-arrowSize * 0.75, -arrowSize * 0.85);
+    g.lineTo(-arrowSize * 0.75, arrowSize * 0.85);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
+
+  // Thumb knob
+  g.fillStyle = joy.active ? 'rgba(37, 99, 235, 0.9)' : 'rgba(37, 99, 235, 0.65)';
+  g.strokeStyle = '#ffffff';
+  g.lineWidth = 3;
+  g.beginPath();
+  g.arc(kx, ky, joy.fixedMode ? 21 : 18, 0, Math.PI * 2);
   g.fill();
   g.stroke();
   g.restore();

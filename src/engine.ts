@@ -85,6 +85,8 @@ export class SurvivorEngine {
   private keys = new Set<string>();
   private joystick: JoystickState = {
     active: false,
+    fixedMode: false,
+    radius: 56,
     pointerId: null,
     originX: 0,
     originY: 0,
@@ -352,6 +354,20 @@ export class SurvivorEngine {
     }
   }
 
+  private updateJoystickAnchor(): void {
+    const isMobileTouch =
+      window.matchMedia('(pointer: coarse)').matches || this.screenW <= 768;
+    this.joystick.fixedMode = isMobileTouch;
+    if (isMobileTouch) {
+      const r = this.screenH < 460 ? 48 : 56;
+      this.joystick.radius = r;
+      this.joystick.originX = r + 18;
+      this.joystick.originY = this.screenH - (this.screenH < 460 ? 116 : 148);
+    } else {
+      this.joystick.radius = 46;
+    }
+  }
+
   private resize = (): void => {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.screenW = Math.round(window.visualViewport?.width ?? window.innerWidth);
@@ -365,6 +381,7 @@ export class SurvivorEngine {
     this.canvas.style.width = `${this.screenW}px`;
     this.canvas.style.height = `${this.screenH}px`;
     this.g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.updateJoystickAnchor();
     this.centerCameraImmediate();
   };
 
@@ -423,33 +440,33 @@ export class SurvivorEngine {
     this.keys.delete(e.code);
   };
 
-  private onPointerDown = (e: PointerEvent): void => {
-    this.audio.unlock();
-    if (this.phase !== 'playing') return;
-    this.joystick.active = true;
-    this.joystick.pointerId = e.pointerId;
-    this.joystick.originX = e.clientX;
-    this.joystick.originY = e.clientY;
-    this.joystick.curX = e.clientX;
-    this.joystick.curY = e.clientY;
-    this.joystick.dx = 0;
-    this.joystick.dy = 0;
-  };
-
-  private onPointerMove = (e: PointerEvent): void => {
-    if (!this.joystick.active || this.joystick.pointerId !== e.pointerId) return;
-    this.joystick.curX = e.clientX;
-    this.joystick.curY = e.clientY;
-    let dx = e.clientX - this.joystick.originX;
-    let dy = e.clientY - this.joystick.originY;
+  private updateJoystickVector(clientX: number, clientY: number): void {
+    this.joystick.curX = clientX;
+    this.joystick.curY = clientY;
+    let dx = clientX - this.joystick.originX;
+    let dy = clientY - this.joystick.originY;
     let len = Math.hypot(dx, dy);
+
+    if (this.joystick.fixedMode) {
+      const maxRange = Math.max(24, this.joystick.radius - 10);
+      if (len > 4) {
+        const m = Math.min(1, len / maxRange);
+        this.joystick.dx = (dx / len) * m;
+        this.joystick.dy = (dy / len) * m;
+      } else {
+        this.joystick.dx = 0;
+        this.joystick.dy = 0;
+      }
+      return;
+    }
+
     const maxDrag = 56;
     if (len > maxDrag) {
-      // Floating joystick: pull origin behind thumb for instant direction reversal
+      // Desktop floating joystick: pull origin behind pointer for quick reversal
       const nx = dx / len;
       const ny = dy / len;
-      this.joystick.originX = e.clientX - nx * maxDrag;
-      this.joystick.originY = e.clientY - ny * maxDrag;
+      this.joystick.originX = clientX - nx * maxDrag;
+      this.joystick.originY = clientY - ny * maxDrag;
       dx = nx * maxDrag;
       dy = ny * maxDrag;
       len = maxDrag;
@@ -462,6 +479,28 @@ export class SurvivorEngine {
       this.joystick.dx = 0;
       this.joystick.dy = 0;
     }
+  }
+
+  private onPointerDown = (e: PointerEvent): void => {
+    this.audio.unlock();
+    if (this.phase !== 'playing') return;
+    this.joystick.active = true;
+    this.joystick.pointerId = e.pointerId;
+    if (this.joystick.fixedMode) {
+      this.updateJoystickVector(e.clientX, e.clientY);
+    } else {
+      this.joystick.originX = e.clientX;
+      this.joystick.originY = e.clientY;
+      this.joystick.curX = e.clientX;
+      this.joystick.curY = e.clientY;
+      this.joystick.dx = 0;
+      this.joystick.dy = 0;
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (!this.joystick.active || this.joystick.pointerId !== e.pointerId) return;
+    this.updateJoystickVector(e.clientX, e.clientY);
   };
 
   private onPointerUp = (e: PointerEvent): void => {
@@ -637,7 +676,7 @@ export class SurvivorEngine {
       fuseTimer: 0,
     });
     this.addShake(10, 0.48);
-    this.spawnFloatText(pos.x, pos.y - 54, isStageBoss ? `👑 關卡魔王降臨！` : `⚠️ 菁英 Boss`, meta.color, 21);
+    this.spawnFloatText(pos.x, pos.y - 54, isStageBoss ? `👑 關卡魔王降臨！` : `⚠️ 菁英 Boss`, meta.color, 26);
   }
 
   private findNearestEnemy(maxRange = Infinity, exclude?: Set<number>): Enemy | null {
@@ -686,7 +725,7 @@ export class SurvivorEngine {
       enemy.y - enemy.radius - 6,
       `${dmg}`,
       enemy.isBoss ? '#f97316' : this.stage.darkTheme ? '#fef08a' : '#0f172a',
-      enemy.isBoss ? 17 : 13
+      enemy.isBoss ? 22 : 17
     );
     this.spawnParticles(enemy.x, enemy.y, enemy.color, 3, 110);
 
@@ -752,7 +791,7 @@ export class SurvivorEngine {
       if (Math.random() < 0.7) {
         this.spawnPickup('magnet', enemy.x - 24, enemy.y + 12, 1);
       }
-      this.spawnFloatText(enemy.x, enemy.y - 36, enemy.isStageBoss ? '🎉 關主擊破！' : 'BOSS 擊破！', '#22c55e', 22);
+      this.spawnFloatText(enemy.x, enemy.y - 36, enemy.isStageBoss ? '🎉 關主擊破！' : 'BOSS 擊破！', '#22c55e', 26);
 
       if (enemy.isStageBoss) {
         this.finishRun(true);
@@ -1117,7 +1156,7 @@ export class SurvivorEngine {
         this.emitHud();
       } else {
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + 35);
-        this.spawnFloatText(this.player.x, this.player.y - 34, 'MAX 回復 +35', '#22c55e', 17);
+        this.spawnFloatText(this.player.x, this.player.y - 34, 'MAX 回復 +35', '#22c55e', 21);
       }
     }
   }
@@ -1130,7 +1169,7 @@ export class SurvivorEngine {
     this.player.hurtFlash = 0.16;
     this.audio.play('hurt');
     this.addShake(7, 0.22);
-    this.spawnFloatText(this.player.x, this.player.y - 28, `-${dmg}`, '#ef4444', 17);
+    this.spawnFloatText(this.player.x, this.player.y - 28, `-${dmg}`, '#ef4444', 21);
 
     if (this.player.hp <= 0) {
       this.finishRun(false);
@@ -1706,17 +1745,17 @@ export class SurvivorEngine {
           const gained = Math.max(1, Math.round(pk.value * this.meta.computeBonuses().coinMult));
           this.player.runCoins += gained;
           this.audio.play('coin');
-          this.spawnFloatText(this.player.x, this.player.y - 24, `+${gained} 🪙`, '#eab308', 14);
+          this.spawnFloatText(this.player.x, this.player.y - 24, `+${gained} 🪙`, '#eab308', 18);
         } else if (pk.kind === 'heal') {
           this.audio.play('heal');
           this.player.hp = Math.min(this.player.maxHp, this.player.hp + pk.value);
-          this.spawnFloatText(this.player.x, this.player.y - 26, `+${pk.value} HP`, '#22c55e', 16);
+          this.spawnFloatText(this.player.x, this.player.y - 26, `+${pk.value} HP`, '#22c55e', 20);
         } else {
           this.audio.play('magnet');
           for (const other of this.pickups) {
             if (other.kind === 'xp' || other.kind === 'coin') other.magnetized = true;
           }
-          this.spawnFloatText(this.player.x, this.player.y - 26, '全場磁吸！', '#a855f7', 16);
+          this.spawnFloatText(this.player.x, this.player.y - 26, '全場磁吸！', '#a855f7', 20);
         }
         this.pickups.splice(i, 1);
       }
