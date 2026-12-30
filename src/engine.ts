@@ -417,6 +417,7 @@ export class SurvivorEngine {
     this.cartHasteTimer = 0;
     this.campusEventTimer = randomRange(55, 72);
     this.campusEvent = null;
+    this.achievementToast = null;
     this.lastEventKind = null;
     this.runDeskVaults = 0;
     this.runBossDeskCrashes = 0;
@@ -462,6 +463,8 @@ export class SurvivorEngine {
     this.phase = 'menu';
     this.keys.clear();
     this.joystick.active = false;
+    this.campusEvent = null;
+    this.achievementToast = null;
     this.audio.setFeverMode(false);
     this.audio.setBgmActive(false);
     this.emitHud();
@@ -636,7 +639,7 @@ export class SurvivorEngine {
       name: meta.name,
       icon: meta.icon,
       rewardText: `+${meta.coinReward} 🪙${meta.hatReward ? ' +新頭飾' : ''}`,
-      timer: 4.0,
+      timer: 5.5,
     };
     this.emitHud();
   }
@@ -867,7 +870,9 @@ export class SurvivorEngine {
 
   private spawnRegularEnemy(forcedKind?: EnemyKind, posOverride?: { x: number; y: number }): void {
     const normalCount = this.enemies.reduce((n, e) => n + (e.isBoss ? 0 : 1), 0);
-    if (normalCount >= 175) return;
+    const mins = this.elapsed / 60;
+    const maxNormal = Math.min(260, Math.round(90 + mins * 28));
+    if (normalCount >= maxNormal) return;
 
     const roster = this.stage.enemyRoster;
     let kind: EnemyKind = forcedKind ?? 'grunt';
@@ -884,8 +889,8 @@ export class SurvivorEngine {
     }
 
     const meta = ENEMY_MAP[kind];
-    const endlessBoost = this.stage.isEndless ? Math.max(0, this.elapsed - 180) * 0.0045 : 0;
-    const timeHpScale = 1 + this.elapsed * 0.0042 + endlessBoost;
+    const endlessExtra = this.stage.isEndless && mins > 5 ? (mins - 5) * (mins - 5) * 0.18 : 0;
+    const timeHpScale = 1 + mins * 0.45 + mins * mins * 0.14 + endlessExtra;
     const pos = posOverride ?? this.getSpawnPositionAroundCamera();
 
     this.enemies.push({
@@ -928,10 +933,12 @@ export class SurvivorEngine {
 
   private spawnBoss(kind: BossKind, isStageBoss: boolean): void {
     const meta = BOSS_MAP[kind];
-    const endlessMult = this.stage.isEndless ? 1 + Math.floor(this.elapsed / 90) * 0.48 : 1;
+    const mins = this.elapsed / 60;
+    const timeBossScale = 1 + mins * 0.16;
+    const endlessMult = this.stage.isEndless ? 1 + Math.floor(this.elapsed / 90) * 0.45 : 1;
     const mult = isStageBoss
       ? 1.35 * this.stage.hpScale
-      : (0.72 + this.midBossWave * 0.22) * this.stage.hpScale * endlessMult;
+      : (0.72 + this.midBossWave * 0.22) * this.stage.hpScale * timeBossScale * endlessMult;
     const pos = this.getSpawnPositionAroundCamera();
     if (!isStageBoss) this.midBossWave++;
 
@@ -1254,8 +1261,7 @@ export class SurvivorEngine {
     if (cart.hp <= 0) {
       const cx = cart.x;
       const cy = cart.y;
-      this.campusEvent!.lunchCart = null;
-      this.campusEvent!.timeLeft = 0;
+      this.campusEvent = null;
       this.audio.play('deskBreak');
       this.addShake(8, 0.28);
       this.spawnParticles(cx, cy, '#f59e0b', 28, 250);
@@ -1268,6 +1274,7 @@ export class SurvivorEngine {
       }
       this.cartHasteTimer = Math.max(this.cartHasteTimer, 10);
       this.spawnFloatText(this.player.x, this.player.y - 46, '⚡ 吃飽喝足：冷卻 -25% (10s)', '#38bdf8', 21);
+      this.emitHud();
     }
   }
 
@@ -1974,6 +1981,7 @@ export class SurvivorEngine {
         subtitle: '15s 內全場經驗與金幣 2 倍，但小怪加速！',
         timeLeft: 15,
         maxTime: 15,
+        bannerTimer: 6.0,
       };
     } else if (kind === 'popQuiz') {
       const q = QUIZ_BANK[Math.floor(Math.random() * QUIZ_BANK.length)];
@@ -1997,6 +2005,7 @@ export class SurvivorEngine {
         subtitle: q.q,
         timeLeft: 14,
         maxTime: 14,
+        bannerTimer: 8.0,
         quizQuestion: q.q,
         quizCircles: circles,
       };
@@ -2010,6 +2019,7 @@ export class SurvivorEngine {
         subtitle: '快打破餐車，搶雞腿與攻速 Buff！',
         timeLeft: 18,
         maxTime: 18,
+        bannerTimer: 6.5,
         lunchCart: {
           x: sx,
           y: sy,
@@ -2030,6 +2040,7 @@ export class SurvivorEngine {
         subtitle: '快用滑行穿過紅區或閃避橫掃浪潮！',
         timeLeft: 8.5,
         maxTime: 8.5,
+        bannerTimer: 6.0,
         sweeps: [
           { x: this.camX - 180, y: y1, vx: 680, vy: 0, w: 120, h: 110, telegraph: 2.2, hitPlayer: false },
           { x: this.camX + this.worldViewW + 180, y: y2, vx: -680, vy: 0, w: 120, h: 110, telegraph: 2.2, hitPlayer: false },
@@ -2041,6 +2052,13 @@ export class SurvivorEngine {
 
   private update(dt: number): void {
     this.time += dt;
+    if (this.achievementToast) {
+      this.achievementToast.timer -= dt;
+      if (this.achievementToast.timer <= 0) {
+        this.achievementToast = null;
+        this.emitHud();
+      }
+    }
     if (this.phase === 'menu' || this.phase === 'shop') {
       this.player.x = WORLD_W / 2 + Math.cos(this.time * 0.42) * 160;
       this.player.y = WORLD_H / 2 + Math.sin(this.time * 0.34) * 110;
@@ -2087,14 +2105,6 @@ export class SurvivorEngine {
       if (this.feverTimer <= 0) {
         this.feverTimer = 0;
         this.audio.setFeverMode(false);
-      }
-    }
-
-    if (this.achievementToast) {
-      this.achievementToast.timer -= dt;
-      if (this.achievementToast.timer <= 0) {
-        this.achievementToast = null;
-        this.emitHud();
       }
     }
 
@@ -2393,6 +2403,11 @@ export class SurvivorEngine {
     } else if (this.campusEvent) {
       const ev = this.campusEvent;
       ev.timeLeft -= dt;
+      const hadBanner = ev.bannerTimer > 0;
+      ev.bannerTimer = Math.max(0, ev.bannerTimer - dt);
+      if (hadBanner && ev.bannerTimer <= 0) {
+        this.emitHud();
+      }
 
       if (ev.kind === 'popQuiz' && ev.quizCircles) {
         for (const c of ev.quizCircles) {
@@ -2418,6 +2433,7 @@ export class SurvivorEngine {
                 for (let k = 0; k < 4; k++) this.spawnRegularEnemy('runner');
               }
               this.campusEvent = null;
+              this.emitHud();
               break;
             }
           } else {
@@ -2462,6 +2478,7 @@ export class SurvivorEngine {
 
       if (this.campusEvent && this.campusEvent.timeLeft <= 0) {
         this.campusEvent = null;
+        this.emitHud();
       }
     }
 
@@ -2548,18 +2565,22 @@ export class SurvivorEngine {
       }
     }
 
-    // Regular enemy spawning (slower during Final Boss showdown; faster during Bell Rush!)
+    // Regular enemy spawning (scales steadily with elapsed minutes; faster during Bell Rush!)
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
+      const mins = this.elapsed / 60;
       const progress = Math.min(1, this.elapsed / this.stage.durationSec);
       const isBell = this.campusEvent?.kind === 'bellRush';
-      const batch = this.finalBossSpawned && !this.stage.isEndless
-        ? 1
-        : (progress > 0.68 ? 3 : progress > 0.28 ? 2 : 1) + (isBell ? 1 : 0);
+      const baseBatch = Math.min(9, 1 + Math.floor(mins * 0.85) + (progress > 0.5 ? 1 : 0));
+      const batch =
+        this.finalBossSpawned && !this.stage.isEndless
+          ? 2
+          : baseBatch + (isBell ? 2 : 0);
       for (let i = 0; i < batch; i++) this.spawnRegularEnemy();
-      this.spawnTimer = this.finalBossSpawned && !this.stage.isEndless
-        ? 1.9
-        : Math.max(0.32, (1.38 - progress * 0.65 - this.stage.difficulty * 0.08) * (isBell ? 0.68 : 1));
+      this.spawnTimer =
+        this.finalBossSpawned && !this.stage.isEndless
+          ? 1.6
+          : Math.max(0.24, (1.28 - mins * 0.11 - this.stage.difficulty * 0.06) * (isBell ? 0.65 : 1));
     }
 
     // Stage Final Boss & Irregular Mid-Boss Spawner (Endless loops bosses forever!)
@@ -3356,14 +3377,15 @@ export class SurvivorEngine {
         maxTime: this.feverMaxTime,
         combo: this.comboCount,
       },
-      campusEvent: this.campusEvent
-        ? {
-            kind: this.campusEvent.kind,
-            title: this.campusEvent.title,
-            subtitle: this.campusEvent.subtitle,
-            timeLeft: this.campusEvent.timeLeft,
-          }
-        : null,
+      campusEvent:
+        this.campusEvent && this.campusEvent.bannerTimer > 0
+          ? {
+              kind: this.campusEvent.kind,
+              title: this.campusEvent.title,
+              subtitle: this.campusEvent.subtitle,
+              timeLeft: this.campusEvent.timeLeft,
+            }
+          : null,
       achievementToast: this.achievementToast
         ? {
             id: this.achievementToast.id,

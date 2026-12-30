@@ -195,6 +195,7 @@ export class GameUI {
         this.eventBanner.innerHTML = `<strong>${snap.campusEvent.title}</strong><span>${snap.campusEvent.subtitle}（${Math.ceil(snap.campusEvent.timeLeft)}s）</span>`;
       } else {
         this.eventBanner.hidden = true;
+        this.eventBanner.innerHTML = '';
       }
 
       if (snap.bossWarning.active) {
@@ -221,6 +222,7 @@ export class GameUI {
         this.achToast.innerHTML = `<span class="ach-toast-icon">${snap.achievementToast.icon}</span><div><div class="ach-toast-title">🏆 成就達成：${snap.achievementToast.name}</div><div class="ach-toast-sub">${snap.achievementToast.rewardText}</div></div>`;
       } else {
         this.achToast.hidden = true;
+        this.achToast.innerHTML = '';
       }
 
       const pKey = snap.passives.map((p) => `${p.id}:${p.level}`).join(',');

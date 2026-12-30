@@ -619,6 +619,7 @@ export interface CampusEventState {
   subtitle: string;
   timeLeft: number;
   maxTime: number;
+  bannerTimer: number;
   quizQuestion?: string;
   quizCircles?: QuizCircle[];
   lunchCart?: LunchCart | null;
