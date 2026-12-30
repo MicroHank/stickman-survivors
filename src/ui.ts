@@ -1,11 +1,18 @@
 import { ACHIEVEMENTS, ACHIEVEMENT_MAP } from './data/achievements';
 import { CHARACTERS, CHARACTER_MAP, HATS } from './data/characters';
+import {
+  ARROW_KEY_BINDINGS,
+  CONTROL_ACTIONS,
+  DEFAULT_KEY_BINDINGS,
+  formatKeyCode,
+  isForbiddenBindingCode,
+} from './data/controls';
 import { BOSS_MAP } from './data/enemies';
 import { getNextStage, getPrevStage, isStageUnlocked, STAGES } from './data/stages';
 import { STARTER_WEAPON_IDS, WEAPON_MAP } from './data/weapons';
 import type { SurvivorEngine } from './engine';
 import { META_UPGRADES } from './meta';
-import type { CharacterId, HatId, HudSnapshot, StageId, WeaponId } from './types';
+import type { CharacterId, ControlAction, HatId, HudSnapshot, StageId, WeaponId } from './types';
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -24,6 +31,9 @@ export class GameUI {
   private shopNotice = '';
   private confirmMode: 'none' | 'refund' | 'reset' = 'none';
   private chestSpinTimer: number | null = null;
+  private listeningAction: ControlAction | null = null;
+  private settingsNotice = '';
+  private keyCaptureHandler: ((e: KeyboardEvent) => void) | null = null;
 
   private hudLayer!: HTMLElement;
   private xpFill!: HTMLElement;
@@ -49,9 +59,11 @@ export class GameUI {
   private dashBtn!: HTMLButtonElement;
   private dashOverlay!: HTMLElement;
   private dashLabel!: HTMLElement;
+  private dashKeyEl!: HTMLElement;
   private jumpBtn!: HTMLButtonElement;
   private jumpOverlay!: HTMLElement;
   private jumpLabel!: HTMLElement;
+  private jumpKeyEl!: HTMLElement;
   private modalLayer!: HTMLElement;
   private weaponSlotKey = '';
   private passiveKey = '';
@@ -139,9 +151,11 @@ export class GameUI {
     this.dashBtn = this.hudLayer.querySelector('.hud-dash-btn')!;
     this.dashOverlay = this.hudLayer.querySelector('.dash-cd-overlay')!;
     this.dashLabel = this.hudLayer.querySelector('.dash-label')!;
+    this.dashKeyEl = this.dashBtn.querySelector('.dash-key')!;
     this.jumpBtn = this.hudLayer.querySelector('.hud-jump-btn')!;
     this.jumpOverlay = this.hudLayer.querySelector('.jump-cd-overlay')!;
     this.jumpLabel = this.jumpBtn.querySelector('.dash-label')!;
+    this.jumpKeyEl = this.jumpBtn.querySelector('.dash-key')!;
 
     this.jumpBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -172,10 +186,23 @@ export class GameUI {
     }
   }
 
+  private stopKeyCapture(): void {
+    if (this.keyCaptureHandler) {
+      window.removeEventListener('keydown', this.keyCaptureHandler, true);
+      this.keyCaptureHandler = null;
+    }
+    this.listeningAction = null;
+  }
+
   public update(snap: HudSnapshot): void {
-    const inGame = snap.phase !== 'menu' && snap.phase !== 'shop';
+    const inGame =
+      snap.phase !== 'menu' &&
+      snap.phase !== 'shop' &&
+      !(snap.phase === 'settings' && snap.settingsReturnPhase === 'menu');
     this.hudLayer.hidden = !inGame;
     this.muteBtn.textContent = snap.muted ? '🔇' : '🔊';
+    this.dashKeyEl.textContent = formatKeyCode(snap.meta.keyBindings.dash);
+    this.jumpKeyEl.textContent = formatKeyCode(snap.meta.keyBindings.jump);
 
     if (inGame) {
       const xpPct = Math.min(100, (snap.player.xp / Math.max(1, snap.player.xpToNext)) * 100);
@@ -345,10 +372,14 @@ export class GameUI {
 
     if (snap.phase !== this.lastPhase) {
       this.clearChestSpin();
+      this.stopKeyCapture();
       this.lastPhase = snap.phase;
       if (snap.phase !== 'shop') {
         this.confirmMode = 'none';
         this.shopNotice = '';
+      }
+      if (snap.phase !== 'settings') {
+        this.settingsNotice = '';
       }
       this.renderModal(snap);
     } else if (snap.phase === 'shop') {
@@ -358,6 +389,7 @@ export class GameUI {
 
   private renderModal(snap: HudSnapshot): void {
     this.clearChestSpin();
+    this.stopKeyCapture();
     this.modalLayer.innerHTML = '';
     if (snap.phase === 'playing') {
       this.modalLayer.hidden = true;
@@ -369,6 +401,8 @@ export class GameUI {
       this.renderMenuModal(snap);
     } else if (snap.phase === 'shop') {
       this.renderShopModal(snap);
+    } else if (snap.phase === 'settings') {
+      this.renderSettingsModal(snap);
     } else if (snap.phase === 'levelup') {
       this.renderLevelUpModal(snap);
     } else if (snap.phase === 'chest') {
@@ -451,10 +485,14 @@ export class GameUI {
            }).join('')}</div>`
         : `<div class="char-perk-banner"><strong>${selChar.icon} ${selChar.name}</strong>：${selChar.perkDesc}</div>`;
 
+    const kb = snap.meta.keyBindings;
+    const moveKeysTip = `${formatKeyCode(kb.up)}/${formatKeyCode(kb.down)}/${formatKeyCode(kb.left)}/${formatKeyCode(kb.right)}`;
+
     card.innerHTML = `
       <div class="menu-header-bar">
         <span class="wallet-pill">🪙 文具幣：${snap.meta.coins}</span>
         <div class="menu-header-actions">
+          <button type="button" class="secondary-sm-btn settings-open-btn desktop-only">⚙️ 按鍵設定</button>
           <button type="button" class="secondary-sm-btn bgm-toggle-btn">${snap.bgmMuted ? '🎵 音樂：關' : '🎵 音樂：開'}</button>
           <button type="button" class="shop-open-btn">🛒 商店 / 成就</button>
         </div>
@@ -467,8 +505,13 @@ export class GameUI {
       <div class="section-label">選擇關卡（通關後依序解鎖下一關 · 已通關 ${clearedNormalCount}/6 關）</div>
       <div class="stage-grid">${stagesHtml}</div>
       <button type="button" class="primary-btn start-btn">🚀 開始挑戰</button>
-      <div class="controls-tip">⌨️ WASD / 方向鍵 · Space 滑行 · Shift 跳躍 · 📱 左下搖桿 / 右下雙鈕 · ⏸ Esc 暫停</div>
+      <div class="controls-tip">⌨️ ${moveKeysTip} 移動 · ${formatKeyCode(kb.dash)} 滑行 · ${formatKeyCode(kb.jump)} 跳躍 · 📱 左下搖桿 / 右下雙鈕 · ⏸ Esc 暫停</div>
     `;
+
+    card.querySelector('.settings-open-btn')?.addEventListener('click', () => {
+      this.settingsNotice = '';
+      this.engine.openSettings();
+    });
 
     card.querySelector('.bgm-toggle-btn')!.addEventListener('click', (e) => {
       this.engine.toggleBgm();
@@ -812,6 +855,117 @@ export class GameUI {
     this.modalLayer.appendChild(card);
   }
 
+  private renderSettingsModal(snap: HudSnapshot): void {
+    const card = document.createElement('div');
+    card.className = 'menu-card wide menu-scroll';
+    const kb = snap.meta.keyBindings;
+
+    const rowsHtml = CONTROL_ACTIONS.map((item) => {
+      const listening = this.listeningAction === item.id;
+      return `
+        <div class="keybind-row">
+          <div class="keybind-label">
+            <span class="keybind-icon">${item.icon}</span>
+            <span class="keybind-name">${item.label}</span>
+          </div>
+          <button type="button" class="keybind-btn ${listening ? 'listening' : ''}" data-action="${item.id}">
+            ${listening ? '請按任意鍵…' : formatKeyCode(kb[item.id])}
+          </button>
+        </div>`;
+    }).join('');
+
+    card.innerHTML = `
+      <div class="menu-badge">💻 電腦版專屬設定</div>
+      <h2>⚙️ 鍵盤按鍵設定</h2>
+      <p class="menu-sub">點擊右側按鍵後，按下想指派的鍵盤按鍵（按 Esc 取消，設定自動儲存）</p>
+      ${this.settingsNotice ? `<div class="settings-notice">${this.settingsNotice}</div>` : ''}
+      <div class="keybind-grid">${rowsHtml}</div>
+      <div class="settings-presets">
+        <button type="button" class="secondary-sm-btn preset-wasd-btn">套用 WASD 預設</button>
+        <button type="button" class="secondary-sm-btn preset-arrow-btn">套用方向鍵預設</button>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="primary-btn settings-back-btn">✔ ${snap.settingsReturnPhase === 'paused' ? '返回暫停選單' : '完成返回首頁'}</button>
+      </div>
+    `;
+
+    const rerenderWith = (actionToListen: ControlAction | null): void => {
+      this.renderModal({ ...snap, meta: this.engine.meta.getData() });
+      if (actionToListen) {
+        this.startKeyCapture(actionToListen, snap);
+      }
+    };
+
+    card.querySelectorAll('.keybind-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.getAttribute('data-action') as ControlAction;
+        if (this.listeningAction === action) {
+          this.stopKeyCapture();
+          this.settingsNotice = '已取消按鍵設定。';
+          rerenderWith(null);
+          return;
+        }
+        this.settingsNotice = '';
+        this.listeningAction = action;
+        rerenderWith(action);
+      });
+    });
+
+    card.querySelector('.preset-wasd-btn')!.addEventListener('click', () => {
+      this.engine.applyKeyBindingsPreset(DEFAULT_KEY_BINDINGS);
+      this.settingsNotice = '✅ 已套用 WASD 預設按鍵（同時保留方向鍵移動）。';
+      rerenderWith(null);
+    });
+
+    card.querySelector('.preset-arrow-btn')!.addEventListener('click', () => {
+      this.engine.applyKeyBindingsPreset(ARROW_KEY_BINDINGS);
+      this.settingsNotice = '✅ 已套用方向鍵預設按鍵。';
+      rerenderWith(null);
+    });
+
+    card.querySelector('.settings-back-btn')!.addEventListener('click', () => {
+      this.stopKeyCapture();
+      this.settingsNotice = '';
+      this.engine.closeSettings();
+    });
+
+    this.modalLayer.appendChild(card);
+  }
+
+  private startKeyCapture(action: ControlAction, snap: HudSnapshot): void {
+    this.stopKeyCapture();
+    this.listeningAction = action;
+    const handler = (e: KeyboardEvent): void => {
+      e.preventDefault();
+      e.stopPropagation();
+      const code = e.code;
+      this.stopKeyCapture();
+      if (code === 'Escape') {
+        this.settingsNotice = '已取消按鍵設定。';
+        this.renderModal({ ...snap, meta: this.engine.meta.getData() });
+        return;
+      }
+      if (isForbiddenBindingCode(code)) {
+        this.settingsNotice = '⚠️ 此系統按鍵不可設定，請改按其他鍵。';
+        this.renderModal({ ...snap, meta: this.engine.meta.getData() });
+        return;
+      }
+      const actionLabel = CONTROL_ACTIONS.find((a) => a.id === action)?.label ?? action;
+      const res = this.engine.setKeyBinding(action, code);
+      if (res.swappedWith) {
+        const swappedLabel = CONTROL_ACTIONS.find((a) => a.id === res.swappedWith)?.label ?? res.swappedWith;
+        this.settingsNotice = `✅ 「${actionLabel}」已設為 ${formatKeyCode(code)}，並與「${swappedLabel}」對調按鍵。`;
+      } else if (res.changed) {
+        this.settingsNotice = `✅ 「${actionLabel}」已設為 ${formatKeyCode(code)}。`;
+      } else {
+        this.settingsNotice = `「${actionLabel}」目前已是 ${formatKeyCode(code)}。`;
+      }
+      this.renderModal({ ...snap, meta: this.engine.meta.getData() });
+    };
+    this.keyCaptureHandler = handler;
+    window.addEventListener('keydown', handler, true);
+  }
+
   private renderPauseModal(snap: HudSnapshot): void {
     const card = document.createElement('div');
     card.className = 'menu-card';
@@ -827,12 +981,17 @@ export class GameUI {
       </div>
       <div class="btn-row">
         <button type="button" class="primary-btn resume-btn">▶ 繼續戰鬥</button>
+        <button type="button" class="secondary-btn settings-pause-btn desktop-only">⚙️ 按鍵設定</button>
         <button type="button" class="secondary-btn bgm-pause-btn">${snap.bgmMuted ? '🎵 音樂：關' : '🎵 音樂：開'}</button>
         <button type="button" class="secondary-btn restart-btn">🔁 重玩本關</button>
         <button type="button" class="secondary-btn home-btn">🏠 回首頁</button>
       </div>
     `;
     card.querySelector('.resume-btn')!.addEventListener('click', () => this.engine.togglePause());
+    card.querySelector('.settings-pause-btn')?.addEventListener('click', () => {
+      this.settingsNotice = '';
+      this.engine.openSettings();
+    });
     card.querySelector('.bgm-pause-btn')!.addEventListener('click', (e) => {
       this.engine.toggleBgm();
       const btn = e.currentTarget as HTMLButtonElement;

@@ -1,9 +1,16 @@
 import { ACHIEVEMENT_MAP } from './data/achievements';
 import { CHARACTER_MAP, HAT_MAP } from './data/characters';
+import {
+  CONTROL_ACTIONS,
+  DEFAULT_KEY_BINDINGS,
+  isForbiddenBindingCode,
+} from './data/controls';
 import type {
   AchievementId,
   CharacterId,
+  ControlAction,
   HatId,
+  KeyBindings,
   MetaBonuses,
   MetaSaveData,
   MetaUpgradeId,
@@ -154,6 +161,7 @@ export function createEmptySave(): MetaSaveData {
     totalKills: 0,
     totalBosses: 0,
     totalRuns: 0,
+    keyBindings: { ...DEFAULT_KEY_BINDINGS },
   };
 }
 
@@ -224,6 +232,14 @@ export class MetaStore {
       if (typeof parsed.totalKills === 'number') base.totalKills = Math.max(0, Math.floor(parsed.totalKills));
       if (typeof parsed.totalBosses === 'number') base.totalBosses = Math.max(0, Math.floor(parsed.totalBosses));
       if (typeof parsed.totalRuns === 'number') base.totalRuns = Math.max(0, Math.floor(parsed.totalRuns));
+      if (parsed.keyBindings && typeof parsed.keyBindings === 'object') {
+        for (const item of CONTROL_ACTIONS) {
+          const code = parsed.keyBindings[item.id];
+          if (typeof code === 'string' && code.length > 0 && !isForbiddenBindingCode(code)) {
+            base.keyBindings[item.id] = code;
+          }
+        }
+      }
       return base;
     } catch {
       return createEmptySave();
@@ -246,6 +262,7 @@ export class MetaStore {
       unlockedCharacters: [...this.data.unlockedCharacters],
       unlockedHats: [...this.data.unlockedHats],
       unlockedAchievements: [...this.data.unlockedAchievements],
+      keyBindings: { ...this.data.keyBindings },
     };
   }
 
@@ -366,7 +383,42 @@ export class MetaStore {
   }
 
   public hardResetAll(): void {
+    const savedBindings = { ...this.data.keyBindings };
     this.data = createEmptySave();
+    this.data.keyBindings = savedBindings;
+    this.save();
+  }
+
+  public getKeyBindings(): KeyBindings {
+    return { ...this.data.keyBindings };
+  }
+
+  public setKeyBinding(
+    action: ControlAction,
+    code: string
+  ): { changed: boolean; swappedWith: ControlAction | null } {
+    if (!code || isForbiddenBindingCode(code)) {
+      return { changed: false, swappedWith: null };
+    }
+    const prev = this.data.keyBindings[action];
+    if (prev === code) {
+      return { changed: false, swappedWith: null };
+    }
+    let swappedWith: ControlAction | null = null;
+    for (const item of CONTROL_ACTIONS) {
+      if (item.id !== action && this.data.keyBindings[item.id] === code) {
+        this.data.keyBindings[item.id] = prev;
+        swappedWith = item.id;
+        break;
+      }
+    }
+    this.data.keyBindings[action] = code;
+    this.save();
+    return { changed: true, swappedWith };
+  }
+
+  public applyKeyBindingsPreset(preset: KeyBindings): void {
+    this.data.keyBindings = { ...preset };
     this.save();
   }
 

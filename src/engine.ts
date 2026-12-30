@@ -1,6 +1,7 @@
 import { SoundEngine } from './audio';
 import { ACHIEVEMENT_MAP } from './data/achievements';
 import { CHARACTER_MAP } from './data/characters';
+import { DEFAULT_KEY_BINDINGS } from './data/controls';
 import { BOSS_MAP, ENEMY_MAP } from './data/enemies';
 import { ALL_PASSIVE_IDS, PASSIVE_MAP } from './data/passives';
 import { isStageUnlocked, STAGE_MAP } from './data/stages';
@@ -19,6 +20,7 @@ import {
   type CampusEventState,
   type CharacterId,
   type ChestReward,
+  type ControlAction,
   type DashGhost,
   type Enemy,
   type EnemyBullet,
@@ -32,6 +34,7 @@ import {
   type ImpactFx,
   type InkPuddle,
   type JoystickState,
+  type KeyBindings,
   type LightningFx,
   type MapObstacle,
   type MetaUpgradeId,
@@ -102,6 +105,7 @@ export class SurvivorEngine {
   private nextEnemyId = 1;
 
   private phase: GamePhase = 'menu';
+  private settingsReturnPhase: 'menu' | 'paused' = 'menu';
   private stage: StageMeta = STAGE_MAP.notebook;
   private time = 0;
   private elapsed = 0;
@@ -283,6 +287,44 @@ export class SurvivorEngine {
   public openShop(): void {
     this.audio.play('click');
     this.phase = 'shop';
+    this.emitHud();
+  }
+
+  public isMobileDevice(): boolean {
+    return window.matchMedia('(pointer: coarse)').matches || this.screenW <= 768;
+  }
+
+  public openSettings(): void {
+    if (this.isMobileDevice()) return;
+    this.audio.play('click');
+    this.settingsReturnPhase = this.phase === 'paused' ? 'paused' : 'menu';
+    this.keys.clear();
+    this.phase = 'settings';
+    this.emitHud();
+  }
+
+  public closeSettings(): void {
+    if (this.phase !== 'settings') return;
+    this.audio.play('click');
+    this.phase = this.settingsReturnPhase;
+    this.emitHud();
+  }
+
+  public setKeyBinding(
+    action: ControlAction,
+    code: string
+  ): { changed: boolean; swappedWith: ControlAction | null } {
+    const res = this.meta.setKeyBinding(action, code);
+    if (res.changed) {
+      this.audio.play('click');
+      this.emitHud();
+    }
+    return res;
+  }
+
+  public applyKeyBindingsPreset(preset: KeyBindings): void {
+    this.meta.applyKeyBindingsPreset(preset);
+    this.audio.play('click');
     this.emitHud();
   }
 
@@ -708,8 +750,10 @@ export class SurvivorEngine {
   }
 
   private updateJoystickAnchor(): void {
-    const isMobileTouch =
-      window.matchMedia('(pointer: coarse)').matches || this.screenW <= 768;
+    const isMobileTouch = this.isMobileDevice();
+    if (this.phase === 'settings' && isMobileTouch) {
+      this.closeSettings();
+    }
     this.joystick.fixedMode = isMobileTouch;
     if (isMobileTouch) {
       const r = this.screenH < 460 ? 48 : 56;
@@ -766,13 +810,17 @@ export class SurvivorEngine {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (this.phase === 'settings') return;
     const code = e.code;
+    const kb = this.meta.getKeyBindings();
+    const boundCodes = Object.values(kb);
     if (
       code === 'ArrowUp' ||
       code === 'ArrowDown' ||
       code === 'ArrowLeft' ||
       code === 'ArrowRight' ||
-      code === 'Space'
+      code === 'Space' ||
+      (this.phase === 'playing' && boundCodes.includes(code))
     ) {
       e.preventDefault();
     }
@@ -783,18 +831,22 @@ export class SurvivorEngine {
       else if (code === 'Digit4') this.selectUpgrade(3);
       return;
     }
-    if (code === 'Space' && this.phase === 'playing') {
-      this.triggerDash();
-      return;
+    if (this.phase === 'playing') {
+      if (code === kb.dash && !e.repeat) {
+        this.triggerDash();
+        return;
+      }
+      const isJumpFallback =
+        kb.jump === 'ShiftLeft' && code === 'ShiftRight' && !boundCodes.includes('ShiftRight');
+      if ((code === kb.jump || isJumpFallback) && !e.repeat) {
+        this.triggerJump();
+        return;
+      }
     }
     if (
-      (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyJ' || code === 'KeyK') &&
-      this.phase === 'playing'
+      (code === 'Escape' || (code === 'KeyP' && !boundCodes.includes('KeyP'))) &&
+      (this.phase === 'playing' || this.phase === 'paused')
     ) {
-      this.triggerJump();
-      return;
-    }
-    if ((code === 'Escape' || code === 'KeyP') && (this.phase === 'playing' || this.phase === 'paused')) {
       this.togglePause();
       return;
     }
@@ -2404,7 +2456,11 @@ export class SurvivorEngine {
         this.emitHud();
       }
     }
-    if (this.phase === 'menu' || this.phase === 'shop') {
+    if (
+      this.phase === 'menu' ||
+      this.phase === 'shop' ||
+      (this.phase === 'settings' && this.settingsReturnPhase === 'menu')
+    ) {
       this.player.x = WORLD_W / 2 + Math.cos(this.time * 0.42) * 160;
       this.player.y = WORLD_H / 2 + Math.sin(this.time * 0.34) * 110;
       this.player.vx = -Math.sin(this.time * 0.42) * 72;
@@ -2503,10 +2559,20 @@ export class SurvivorEngine {
     // Input movement
     let ix = 0;
     let iy = 0;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
+    const kb = this.meta.getKeyBindings();
+    const boundCodes = Object.values(kb);
+    const isDirDown = (dir: 'left' | 'right' | 'up' | 'down', arrowFallback: string): boolean => {
+      if (this.keys.has(kb[dir])) return true;
+      return (
+        kb[dir] === DEFAULT_KEY_BINDINGS[dir] &&
+        !boundCodes.includes(arrowFallback) &&
+        this.keys.has(arrowFallback)
+      );
+    };
+    if (isDirDown('left', 'ArrowLeft')) ix -= 1;
+    if (isDirDown('right', 'ArrowRight')) ix += 1;
+    if (isDirDown('up', 'ArrowUp')) iy -= 1;
+    if (isDirDown('down', 'ArrowDown')) iy += 1;
 
     if (this.joystick.active && (Math.abs(this.joystick.dx) > 0.05 || Math.abs(this.joystick.dy) > 0.05)) {
       ix = this.joystick.dx;
@@ -3803,6 +3869,7 @@ export class SurvivorEngine {
     const boss = this.enemies.find((e) => e.isBoss);
     const snap: HudSnapshot = {
       phase: this.phase,
+      settingsReturnPhase: this.settingsReturnPhase,
       stage: this.stage,
       elapsed: this.elapsed,
       finalBossSpawned: this.finalBossSpawned,
@@ -3980,7 +4047,10 @@ export class SurvivorEngine {
       campusEvent: this.campusEvent,
       landmarks: this.landmarks,
       joystick: this.joystick,
-      isMenu: this.phase === 'menu' || this.phase === 'shop',
+      isMenu:
+        this.phase === 'menu' ||
+        this.phase === 'shop' ||
+        (this.phase === 'settings' && this.settingsReturnPhase === 'menu'),
     });
 
     this.hudAccum += dt;

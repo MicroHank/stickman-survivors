@@ -57,9 +57,13 @@ export type AchievementId =
   | 'feverManiac'
   | 'noHitClear';
 
+export type ControlAction = 'up' | 'down' | 'left' | 'right' | 'dash' | 'jump';
+export type KeyBindings = Record<ControlAction, string>;
+
 export type GamePhase =
   | 'menu'
   | 'shop'
+  | 'settings'
   | 'playing'
   | 'levelup'
   | 'chest'
@@ -223,6 +227,7 @@ export interface MetaSaveData {
   totalKills: number;
   totalBosses: number;
   totalRuns: number;
+  keyBindings: KeyBindings;
 }
 
 export interface MetaBonuses {
@@ -701,6 +706,7 @@ export interface JoystickState {
 
 export interface HudSnapshot {
   phase: GamePhase;
+  settingsReturnPhase: 'menu' | 'paused';
   stage: StageMeta;
   elapsed: number;
   finalBossSpawned: boolean;
