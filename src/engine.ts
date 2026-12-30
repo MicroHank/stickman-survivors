@@ -3,7 +3,7 @@ import { ACHIEVEMENT_MAP } from './data/achievements';
 import { CHARACTER_MAP } from './data/characters';
 import { BOSS_MAP, ENEMY_MAP } from './data/enemies';
 import { ALL_PASSIVE_IDS, PASSIVE_MAP } from './data/passives';
-import { STAGE_MAP } from './data/stages';
+import { isStageUnlocked, STAGE_MAP } from './data/stages';
 import { ALL_WEAPON_IDS, WEAPON_MAP } from './data/weapons';
 import { MetaStore } from './meta';
 import { renderGameFrame } from './renderer';
@@ -273,6 +273,7 @@ export class SurvivorEngine {
   }
 
   public previewStage(stageId: StageId): void {
+    if (!isStageUnlocked(stageId, this.meta.getData().clearedStages)) return;
     this.stage = STAGE_MAP[stageId];
     this.landmarks = generateWorldLandmarks(stageId);
     this.obstacles = generateStageObstacles(stageId);
@@ -305,6 +306,9 @@ export class SurvivorEngine {
     this.meta.hardResetAll();
     this.characterId = 'default';
     this.hatId = 'none';
+    this.stage = STAGE_MAP.notebook;
+    this.landmarks = generateWorldLandmarks('notebook');
+    this.obstacles = generateStageObstacles('notebook');
     this.audio.play('bomb');
     this.emitHud();
   }
@@ -381,6 +385,7 @@ export class SurvivorEngine {
   }
 
   public startNewGame(stageId: StageId, starter: WeaponId): void {
+    if (!isStageUnlocked(stageId, this.meta.getData().clearedStages)) return;
     this.audio.play('click');
     const md = this.meta.getData();
     this.characterId = md.selectedCharacter;

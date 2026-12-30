@@ -174,3 +174,22 @@ export const STAGE_MAP: Record<StageId, StageMeta> = STAGES.reduce(
   },
   {} as Record<StageId, StageMeta>
 );
+
+export function getPrevStage(stageId: StageId): StageMeta | null {
+  const idx = STAGES.findIndex((s) => s.id === stageId);
+  return idx > 0 ? STAGES[idx - 1] : null;
+}
+
+export function getNextStage(stageId: StageId): StageMeta | null {
+  const idx = STAGES.findIndex((s) => s.id === stageId);
+  return idx >= 0 && idx < STAGES.length - 1 ? STAGES[idx + 1] : null;
+}
+
+export function isStageUnlocked(
+  stageId: StageId,
+  clearedStages: readonly StageId[]
+): boolean {
+  const idx = STAGES.findIndex((s) => s.id === stageId);
+  if (idx <= 0) return true;
+  return clearedStages.includes(STAGES[idx - 1].id) || clearedStages.includes(stageId);
+}

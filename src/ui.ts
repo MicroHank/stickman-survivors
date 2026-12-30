@@ -1,7 +1,7 @@
 import { ACHIEVEMENTS, ACHIEVEMENT_MAP } from './data/achievements';
 import { CHARACTERS, CHARACTER_MAP, HATS } from './data/characters';
 import { BOSS_MAP } from './data/enemies';
-import { STAGES } from './data/stages';
+import { getNextStage, getPrevStage, isStageUnlocked, STAGES } from './data/stages';
 import { STARTER_WEAPON_IDS, WEAPON_MAP } from './data/weapons';
 import type { SurvivorEngine } from './engine';
 import { META_UPGRADES } from './meta';
@@ -396,18 +396,34 @@ export class GameUI {
         </button>`;
     }).join('');
 
+    if (!isStageUnlocked(this.selectedStage, snap.meta.clearedStages)) {
+      this.selectedStage = 'notebook';
+      if (snap.stage.id !== 'notebook') {
+        this.engine.previewStage('notebook');
+      }
+    }
+
+    const clearedNormalCount = snap.meta.clearedStages.filter((id) => id !== 'endless').length;
+
     const stagesHtml = STAGES.map((st) => {
+      const unlocked = isStageUnlocked(st.id, snap.meta.clearedStages);
+      const prev = getPrevStage(st.id);
       const cleared = snap.meta.clearedStages.includes(st.id);
       const stars = '★'.repeat(st.difficulty) + '☆'.repeat(4 - st.difficulty);
       const bossName = BOSS_MAP[st.finalBoss].name;
       const rightLabel = st.isEndless
         ? '無限挑戰'
         : `${Math.round(st.durationSec / 60)} 分鐘`;
-      const rewardLabel = st.isEndless
-        ? `最佳 ${formatTime(snap.meta.bestEndlessTime)}`
-        : `+${st.clearCoinBonus} 🪙`;
+      const rewardLabel = !unlocked
+        ? '🔒 未解鎖'
+        : st.isEndless
+          ? `最佳 ${formatTime(snap.meta.bestEndlessTime)}`
+          : `+${st.clearCoinBonus} 🪙`;
+      const bottomLine = !unlocked && prev
+        ? `<div class="stage-lock-req">🔒 通關「${prev.icon} ${prev.name}」後解鎖</div>`
+        : `<div class="stage-boss">${st.isEndless ? `最高擊殺 ${snap.meta.bestEndlessKills} · 全師長輪番登場` : `👑 魔王：${bossName}`}</div>`;
       return `
-        <button type="button" class="stage-card ${this.selectedStage === st.id ? 'selected' : ''} ${cleared ? 'cleared' : ''} ${st.isEndless ? 'endless' : ''}" data-stage="${st.id}">
+        <button type="button" class="stage-card ${unlocked && this.selectedStage === st.id ? 'selected' : ''} ${cleared ? 'cleared' : ''} ${unlocked ? '' : 'locked'} ${st.isEndless ? 'endless' : ''}" data-stage="${st.id}" ${unlocked ? '' : 'disabled'}>
           <div class="stage-top">
             <span class="stage-title">${st.icon} ${st.name}</span>
             <span class="stage-time">${rightLabel}</span>
@@ -416,7 +432,7 @@ export class GameUI {
             <span class="stage-stars">${stars}</span>
             <span class="stage-reward">${rewardLabel}</span>
           </div>
-          <div class="stage-boss">${st.isEndless ? `最高擊殺 ${snap.meta.bestEndlessKills} · 全師長輪番登場` : `👑 魔王：${bossName}`}</div>
+          ${bottomLine}
           ${cleared ? '<div class="stage-clear-badge">✓ 已通關</div>' : ''}
         </button>`;
     }).join('');
@@ -448,7 +464,7 @@ export class GameUI {
       <div class="section-label">選擇校園角色（點鎖定角色可直接解鎖）</div>
       <div class="char-mini-grid">${charsHtml}</div>
       ${starterSection}
-      <div class="section-label">選擇關卡（含 2 大新關卡＋無盡補習班地獄）</div>
+      <div class="section-label">選擇關卡（通關後依序解鎖下一關 · 已通關 ${clearedNormalCount}/6 關）</div>
       <div class="stage-grid">${stagesHtml}</div>
       <button type="button" class="primary-btn start-btn">🚀 開始挑戰</button>
       <div class="controls-tip">⌨️ WASD / 方向鍵 · Space 滑行 · Shift 跳躍 · 📱 左下搖桿 / 右下雙鈕 · ⏸ Esc 暫停</div>
@@ -484,6 +500,7 @@ export class GameUI {
     card.querySelectorAll('.stage-card').forEach((btn) => {
       btn.addEventListener('click', () => {
         const sid = btn.getAttribute('data-stage') as StageId;
+        if (!isStageUnlocked(sid, this.engine.meta.getData().clearedStages)) return;
         this.selectedStage = sid;
         this.engine.previewStage(sid);
         card.querySelectorAll('.stage-card').forEach((b) => b.classList.remove('selected'));
@@ -500,6 +517,7 @@ export class GameUI {
     });
 
     card.querySelector('.start-btn')!.addEventListener('click', () => {
+      if (!isStageUnlocked(this.selectedStage, this.engine.meta.getData().clearedStages)) return;
       const starter =
         snap.meta.selectedCharacter === 'default'
           ? this.selectedStarter
@@ -834,6 +852,15 @@ export class GameUI {
   private renderSettlementModal(snap: HudSnapshot): void {
     const s = snap.settlement;
     const victory = snap.phase === 'victory';
+    const nextStage = victory ? getNextStage(snap.stage.id) : null;
+    if (victory && nextStage && s?.isFirstClear) {
+      this.selectedStage = nextStage.id;
+    }
+    const nextUnlockHtml = nextStage
+      ? s?.isFirstClear
+        ? `<div class="next-unlock-banner">🔓 已解鎖新關卡：<strong>${nextStage.icon} ${nextStage.name}</strong>！</div>`
+        : `<div class="next-unlock-banner subtle">➡ 下一關已開放：<strong>${nextStage.icon} ${nextStage.name}</strong></div>`
+      : '';
     const card = document.createElement('div');
     card.className = 'menu-card wide menu-scroll';
 
@@ -881,6 +908,7 @@ export class GameUI {
         }
       </div>
       <h2>${victory ? `🎉 征服「${snap.stage.name}」` : `挑戰結束：${snap.stage.name}`}</h2>
+      ${nextUnlockHtml}
       <div class="stat-summary">
         <div><span>存活時間</span><strong>${formatTime(snap.elapsed)}</strong></div>
         <div><span>最高等級</span><strong>LV.${snap.player.level}</strong></div>
@@ -906,11 +934,22 @@ export class GameUI {
       }
       ${buildHtml ? `<div class="build-row">${buildHtml}</div>` : ''}
       <div class="btn-row">
-        <button type="button" class="primary-btn shop-btn">🛒 強化 / 角色 / 成就</button>
+        ${nextStage ? `<button type="button" class="primary-btn next-stage-btn">➡ 挑戰下一關：${nextStage.icon} ${nextStage.name}</button>` : ''}
+        <button type="button" class="${nextStage ? 'secondary-btn' : 'primary-btn'} shop-btn">🛒 強化 / 角色 / 成就</button>
         <button type="button" class="secondary-btn replay-btn">🔁 再挑戰本關</button>
         <button type="button" class="secondary-btn home-btn">🏠 回首頁選關</button>
       </div>
     `;
+    if (nextStage) {
+      card.querySelector('.next-stage-btn')!.addEventListener('click', () => {
+        this.selectedStage = nextStage.id;
+        const starter =
+          snap.characterId === 'default'
+            ? this.selectedStarter
+            : CHARACTER_MAP[snap.characterId].starterWeapon;
+        this.engine.startNewGame(nextStage.id, starter);
+      });
+    }
     card.querySelector('.shop-btn')!.addEventListener('click', () => {
       this.shopTab = 'upgrades';
       this.engine.openShop();
@@ -922,7 +961,15 @@ export class GameUI {
           : CHARACTER_MAP[snap.characterId].starterWeapon;
       this.engine.startNewGame(snap.stage.id, starter);
     });
-    card.querySelector('.home-btn')!.addEventListener('click', () => this.engine.returnToMenu());
+    card.querySelector('.home-btn')!.addEventListener('click', () => {
+      this.engine.returnToMenu();
+      if (
+        this.selectedStage !== snap.stage.id &&
+        isStageUnlocked(this.selectedStage, snap.meta.clearedStages)
+      ) {
+        this.engine.previewStage(this.selectedStage);
+      }
+    });
     this.modalLayer.appendChild(card);
   }
 }
