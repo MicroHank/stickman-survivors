@@ -4,6 +4,7 @@ import {
   WORLD_W,
   type BeamTelegraph,
   type DashGhost,
+  type DeskObstacle,
   type Enemy,
   type EnemyBullet,
   type FloatingText,
@@ -48,6 +49,8 @@ export interface RenderState {
   particles: Particle[];
   floatingTexts: FloatingText[];
   dashGhosts: DashGhost[];
+  desks: DeskObstacle[];
+  vaultingDesk: boolean;
   landmarks: WorldLandmark[];
   joystick: JoystickState;
   isMenu: boolean;
@@ -451,6 +454,7 @@ export function renderGameFrame(
 
   drawStageBackground(g, stage, camX, camY, worldViewW, worldViewH);
   drawLandmarks(g, state.landmarks, camX, camY, worldViewW, worldViewH);
+  drawDesks(g, state.desks, camX, camY, worldViewW, worldViewH, state.time);
 
   // Tape traps
   for (const t of state.tapeTraps) {
@@ -595,6 +599,22 @@ export function renderGameFrame(
       g.fillStyle = '#ef4444';
       g.fillRect(e.x - bw / 2, by, bw * Math.max(0, e.hp / e.maxHp), bh);
     }
+
+    // Orbiting stun stars when Boss crashes into a desk!
+    if (e.stunTimer > 0) {
+      g.save();
+      const sy = e.y - e.radius - (e.isBoss ? 38 : 26);
+      for (let k = 0; k < 3; k++) {
+        const a = state.time * 7 + (k * Math.PI * 2) / 3;
+        const sx = e.x + Math.cos(a) * (e.isBoss ? 28 : 16);
+        const oy = sy + Math.sin(a) * 6;
+        g.font = e.isBoss ? '18px system-ui, sans-serif' : '12px system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('⭐', sx, oy);
+      }
+      g.restore();
+    }
   }
 
   // Magnet ring
@@ -634,7 +654,17 @@ export function renderGameFrame(
   const blink = player.invulnTimer > 0 && player.dashTimer <= 0 && Math.floor(state.time * 18) % 2 === 0;
   const isDashing = player.dashTimer > 0;
   g.save();
-  if (isDashing) {
+  if (state.vaultingDesk) {
+    // Vaulting leap shadow & lift scale
+    g.fillStyle = 'rgba(15, 23, 42, 0.2)';
+    g.beginPath();
+    g.ellipse(player.x, player.y + 24, 16, 6, 0, 0, Math.PI * 2);
+    g.fill();
+    g.translate(player.x, player.y - 10);
+    g.scale(1.18, 1.18);
+    g.rotate(player.facing * 0.36);
+    g.translate(-player.x, -player.y);
+  } else if (isDashing) {
     g.translate(player.x, player.y);
     g.rotate(player.facing * 0.34);
     g.translate(-player.x, -player.y);
@@ -954,6 +984,11 @@ function drawMinimap(
     Math.min(size, state.worldViewH * sy)
   );
 
+  for (const d of state.desks) {
+    g.fillStyle = d.fragile ? 'rgba(250, 204, 21, 0.7)' : 'rgba(180, 83, 9, 0.6)';
+    g.fillRect(mx + d.x * sx, my + d.y * sy, Math.max(2, d.w * sx), Math.max(1.5, d.h * sy));
+  }
+
   for (const pk of state.pickups) {
     if (pk.kind === 'xp') continue;
     g.fillStyle = pk.kind === 'heal' ? '#22c55e' : pk.kind === 'coin' ? '#facc15' : '#a855f7';
@@ -988,6 +1023,111 @@ function drawMinimap(
   g.textAlign = 'right';
   g.fillText(`${state.stage.icon} 3600²`, mx + size - 4, my + size - 4);
   g.restore();
+}
+
+function drawDesks(
+  g: CanvasRenderingContext2D,
+  desks: DeskObstacle[],
+  camX: number,
+  camY: number,
+  viewW: number,
+  viewH: number,
+  time: number
+): void {
+  for (const d of desks) {
+    if (d.x + d.w < camX - 40 || d.x > camX + viewW + 40 || d.y + d.h < camY - 40 || d.y > camY + viewH + 40) {
+      continue;
+    }
+
+    const palette =
+      d.style === 'chalk'
+        ? { top: '#5c4b3b', edge: '#cbd5e1', grain: 'rgba(255,255,255,0.12)', chair: '#475569' }
+        : d.style === 'drafting'
+          ? { top: '#1e3a5f', edge: '#7dd3fc', grain: 'rgba(186,230,253,0.18)', chair: '#334155' }
+          : d.style === 'exam'
+            ? { top: '#e7d5b5', edge: '#78350f', grain: 'rgba(120,53,15,0.12)', chair: '#64748b' }
+            : { top: '#d6a46c', edge: '#713f12', grain: 'rgba(113,63,18,0.16)', chair: '#64748b' };
+
+    g.save();
+    // Soft shadow
+    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    g.beginPath();
+    g.roundRect(d.x + 4, d.y + 7, d.w, d.h, 6);
+    g.fill();
+
+    // Tucked school chair sticking out behind desk
+    const cw = Math.round(d.w * 0.44);
+    const cx = d.x + (d.w - cw) / 2;
+    g.fillStyle = palette.chair;
+    g.strokeStyle = palette.edge;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.roundRect(cx, d.y + d.h - 4, cw, 16, 4);
+    g.fill();
+    g.stroke();
+
+    // Desk tabletop
+    g.fillStyle = d.hitFlash > 0 ? '#fef08a' : palette.top;
+    g.strokeStyle = d.fragile ? '#f59e0b' : palette.edge;
+    g.lineWidth = d.fragile ? 3 : 2.6;
+    g.beginPath();
+    g.roundRect(d.x, d.y, d.w, d.h, 6);
+    g.fill();
+    g.stroke();
+
+    // Inner bevel & doodle sheet on desk
+    g.strokeStyle = palette.grain;
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.moveTo(d.x + 10, d.y + d.h * 0.36);
+    g.lineTo(d.x + d.w - 10, d.y + d.h * 0.36);
+    g.moveTo(d.x + 10, d.y + d.h * 0.7);
+    g.lineTo(d.x + d.w - 10, d.y + d.h * 0.7);
+    g.stroke();
+
+    // Small sheet of paper on desktop
+    g.fillStyle = d.style === 'drafting' ? 'rgba(224,242,254,0.85)' : 'rgba(255,255,255,0.78)';
+    g.fillRect(d.x + 14, d.y + 10, 26, 30);
+
+    // Seat number for exam hall desks
+    if (d.style === 'exam' && d.seatNo !== undefined) {
+      g.fillStyle = '#991b1b';
+      g.font = '900 12px system-ui, sans-serif';
+      g.textAlign = 'right';
+      g.textBaseline = 'middle';
+      g.fillText(`#${String(d.seatNo).padStart(2, '0')}`, d.x + d.w - 10, d.y + d.h / 2);
+    }
+
+    // Glinting golden drawer hint on fragile loot desks
+    if (d.fragile) {
+      const shine = 0.55 + 0.45 * Math.sin(time * 5 + d.id);
+      g.fillStyle = `rgba(250, 204, 21, ${shine})`;
+      g.fillRect(d.x + d.w / 2 - 14, d.y + d.h - 6, 28, 5);
+    }
+
+    // Crack lines when fragile or damaged
+    const dmgRatio = 1 - d.hp / d.maxHp;
+    if (d.fragile || dmgRatio > 0.25) {
+      g.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(d.x + d.w * 0.55, d.y + 4);
+      g.lineTo(d.x + d.w * 0.46, d.y + d.h * 0.48);
+      g.lineTo(d.x + d.w * 0.62, d.y + d.h * 0.86);
+      g.stroke();
+    }
+
+    // Tiny HP bar when damaged
+    if (d.hp < d.maxHp) {
+      const bw = d.w - 16;
+      g.fillStyle = 'rgba(15, 23, 42, 0.4)';
+      g.fillRect(d.x + 8, d.y - 8, bw, 4);
+      g.fillStyle = d.fragile ? '#facc15' : '#f97316';
+      g.fillRect(d.x + 8, d.y - 8, bw * Math.max(0, d.hp / d.maxHp), 4);
+    }
+
+    g.restore();
+  }
 }
 
 function drawVirtualJoystick(

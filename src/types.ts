@@ -251,6 +251,21 @@ export interface Enemy {
   dashVy: number;
   eraserHitCooldown: number;
   fuseTimer: number;
+  stunTimer: number;
+}
+
+export interface DeskObstacle {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hp: number;
+  maxHp: number;
+  fragile: boolean;
+  hitFlash: number;
+  style: 'wood' | 'chalk' | 'drafting' | 'exam';
+  seatNo?: number;
 }
 
 export interface Projectile {

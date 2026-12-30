@@ -26,6 +26,8 @@ export type SfxName =
   | 'bossWarn'
   | 'bossDash'
   | 'bossShoot'
+  | 'woodHit'
+  | 'deskBreak'
   | 'bossDefeat'
   | 'victory'
   | 'buy'
@@ -400,6 +402,16 @@ export class SoundEngine {
         if (!this.canPlay('bossShoot', 120)) return;
         this.tone(380, 180, 0.12, 'square', 0.06);
         this.noiseBurst(0.08, 'bandpass', 1600, 700, 0.06);
+        break;
+      case 'woodHit':
+        if (!this.canPlay('woodHit', 65)) return;
+        this.tone(190, 95, 0.055, 'triangle', 0.07);
+        this.noiseBurst(0.035, 'bandpass', 950, 520, 0.055);
+        break;
+      case 'deskBreak':
+        this.noiseBurst(0.26, 'lowpass', 1350, 260, 0.15);
+        this.tone(180, 58, 0.2, 'sawtooth', 0.1);
+        this.tone(420, 180, 0.11, 'square', 0.055, 0.03);
         break;
       case 'bossDefeat':
         this.noiseBurst(0.3, 'lowpass', 1400, 220, 0.12, 0);

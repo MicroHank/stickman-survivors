@@ -1,4 +1,4 @@
-import { WORLD_H, WORLD_W, type StageId, type WorldLandmark } from './types';
+import { WORLD_H, WORLD_W, type DeskObstacle, type StageId, type WorldLandmark } from './types';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -62,4 +62,118 @@ export function generateWorldLandmarks(stageId: StageId): WorldLandmark[] {
   }
 
   return items;
+}
+
+function rectsClear(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  existing: DeskObstacle[],
+  minGap: number
+): boolean {
+  for (const d of existing) {
+    if (
+      x < d.x + d.w + minGap &&
+      x + w + minGap > d.x &&
+      y < d.y + d.h + minGap &&
+      y + h + minGap > d.y
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function generateStageDesks(stageId: StageId): DeskObstacle[] {
+  const rng = mulberry32(STAGE_SEED[stageId] + 777);
+  const desks: DeskObstacle[] = [];
+  let nextId = 1;
+  const cx = WORLD_W / 2;
+  const cy = WORLD_H / 2;
+
+  const pushDesk = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    style: DeskObstacle['style'],
+    fragileChance: number,
+    minGap: number,
+    seatNo?: number
+  ): boolean => {
+    if (x < 180 || y < 180 || x + w > WORLD_W - 180 || y + h > WORLD_H - 180) return false;
+    if (Math.hypot(x + w / 2 - cx, y + h / 2 - cy) < 285) return false;
+    if (!rectsClear(x, y, w, h, desks, minGap)) return false;
+    const fragile = rng() < fragileChance;
+    const maxHp = fragile ? 75 : 260;
+    desks.push({
+      id: nextId++,
+      x: Math.round(x),
+      y: Math.round(y),
+      w,
+      h,
+      hp: maxHp,
+      maxHp,
+      fragile,
+      hitFlash: 0,
+      style,
+      seatNo,
+    });
+    return true;
+  };
+
+  if (stageId === 'notebook') {
+    // ~24 scattered wooden desks with generous corridors
+    let attempts = 0;
+    while (desks.length < 24 && attempts < 220) {
+      attempts++;
+      const x = 220 + rng() * (WORLD_W - 520);
+      const y = 220 + rng() * (WORLD_H - 500);
+      pushDesk(x, y, 90, 52, 'wood', 0.35, 190);
+    }
+  } else if (stageId === 'chalkboard') {
+    // Classroom tidy 2x2 / 3x2 desk clusters with wide aisles
+    const clusters = [
+      { ox: 640, oy: 660 },
+      { ox: 1580, oy: 620 },
+      { ox: 2560, oy: 680 },
+      { ox: 620, oy: 1620 },
+      { ox: 2520, oy: 1620 },
+      { ox: 660, oy: 2580 },
+      { ox: 1580, oy: 2560 },
+      { ox: 2540, oy: 2540 },
+    ];
+    for (const cl of clusters) {
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 2; c++) {
+          pushDesk(cl.ox + c * 240, cl.oy + r * 200, 88, 50, 'chalk', 0.3, 120);
+        }
+      }
+    }
+  } else if (stageId === 'blueprint') {
+    // Wide architectural drafting tables spaced across blueprint
+    let attempts = 0;
+    while (desks.length < 26 && attempts < 260) {
+      attempts++;
+      const x = 240 + rng() * (WORLD_W - 580);
+      const y = 240 + rng() * (WORLD_H - 520);
+      pushDesk(x, y, 106, 56, 'drafting', 0.3, 190);
+    }
+  } else {
+    // Exam hall staggered checkerboard seating with seat numbers
+    let seat = 1;
+    for (let row = 0; row < 6; row++) {
+      for (let col = 0; col < 6; col++) {
+        const stagger = row % 2 === 1 ? 150 : 0;
+        const x = 380 + col * 470 + stagger;
+        const y = 380 + row * 470;
+        if (pushDesk(x, y, 88, 50, 'exam', 0.35, 160, seat)) {
+          seat++;
+        }
+      }
+    }
+  }
+
+  return desks;
 }

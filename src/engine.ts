@@ -13,6 +13,7 @@ import {
   type BeamTelegraph,
   type BossKind,
   type DashGhost,
+  type DeskObstacle,
   type Enemy,
   type EnemyBullet,
   type EnemyKind,
@@ -40,7 +41,7 @@ import {
   type WeaponSlot,
   type WorldLandmark,
 } from './types';
-import { generateWorldLandmarks } from './world';
+import { generateStageDesks, generateWorldLandmarks } from './world';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
@@ -113,6 +114,7 @@ export class SurvivorEngine {
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
   private dashGhosts: DashGhost[] = [];
+  private desks: DeskObstacle[] = [];
   private landmarks: WorldLandmark[];
   private levelUpChoices: UpgradeOption[] = [];
   private settlement: RunSettlement | null = null;
@@ -127,6 +129,10 @@ export class SurvivorEngine {
   private regenCarry = 0;
   private dashGhostTimer = 0;
   private dashWasOnCd = false;
+  private vaultingDesk = false;
+  private vaultMsgCooldown = 0;
+  private deskRespawnTimer = 35;
+  private nextDeskId = 1000;
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snap: HudSnapshot) => void) {
     this.canvas = canvas;
@@ -135,6 +141,7 @@ export class SurvivorEngine {
     this.g = ctx;
     this.onHudUpdate = onHudUpdate;
     this.landmarks = generateWorldLandmarks(this.stage.id);
+    this.desks = generateStageDesks(this.stage.id);
     this.player = this.createInitialPlayer();
 
     this.resize();
@@ -179,6 +186,7 @@ export class SurvivorEngine {
   public previewStage(stageId: StageId): void {
     this.stage = STAGE_MAP[stageId];
     this.landmarks = generateWorldLandmarks(stageId);
+    this.desks = generateStageDesks(stageId);
     this.emitHud();
   }
 
@@ -214,6 +222,10 @@ export class SurvivorEngine {
     this.audio.play('click');
     this.stage = STAGE_MAP[stageId];
     this.landmarks = generateWorldLandmarks(stageId);
+    this.desks = generateStageDesks(stageId);
+    this.deskRespawnTimer = 35;
+    this.vaultingDesk = false;
+    this.vaultMsgCooldown = 0;
     this.player = this.createInitialPlayer();
     this.weapons = [];
     this.passives = [];
@@ -684,6 +696,7 @@ export class SurvivorEngine {
       dashVy: 0,
       eraserHitCooldown: 0,
       fuseTimer: 0,
+      stunTimer: 0,
     });
   }
 
@@ -729,9 +742,94 @@ export class SurvivorEngine {
       dashVy: 0,
       eraserHitCooldown: 0,
       fuseTimer: 0,
+      stunTimer: 0,
     });
     this.addShake(10, 0.48);
     this.spawnFloatText(pos.x, pos.y - 54, isStageBoss ? `👑 關卡魔王降臨！` : `⚠️ 菁英 Boss`, meta.color, 26);
+  }
+
+  private resolveCircleDesk(
+    x: number,
+    y: number,
+    radius: number,
+    d: DeskObstacle
+  ): { hit: boolean; nx: number; ny: number; overlap: number } {
+    const cx = clamp(x, d.x, d.x + d.w);
+    const cy = clamp(y, d.y, d.y + d.h);
+    const dx = x - cx;
+    const dy = y - cy;
+    const distSq = dx * dx + dy * dy;
+    if (distSq >= radius * radius) {
+      return { hit: false, nx: 0, ny: 0, overlap: 0 };
+    }
+    const dist = Math.sqrt(distSq);
+    if (dist > 0.001) {
+      return { hit: true, nx: dx / dist, ny: dy / dist, overlap: radius - dist };
+    }
+    // Center is inside desk rectangle (e.g. dash ended on top of desk) — push out along nearest edge
+    const left = x - d.x;
+    const right = d.x + d.w - x;
+    const top = y - d.y;
+    const bottom = d.y + d.h - y;
+    const m = Math.min(left, right, top, bottom);
+    if (m === left) return { hit: true, nx: -1, ny: 0, overlap: left + radius };
+    if (m === right) return { hit: true, nx: 1, ny: 0, overlap: right + radius };
+    if (m === top) return { hit: true, nx: 0, ny: -1, overlap: top + radius };
+    return { hit: true, nx: 0, ny: 1, overlap: bottom + radius };
+  }
+
+  private damageDesk(desk: DeskObstacle, amount: number, byBossCrash = false): void {
+    const idx = this.desks.indexOf(desk);
+    if (idx === -1) return;
+    desk.hp -= amount;
+    desk.hitFlash = 0.09;
+    this.spawnParticles(desk.x + desk.w / 2, desk.y + desk.h / 2, '#d97706', 4, 110);
+    if (desk.hp <= 0) {
+      this.destroyDesk(desk, byBossCrash);
+    } else if (!byBossCrash) {
+      this.audio.play('woodHit');
+    }
+  }
+
+  private destroyDesk(desk: DeskObstacle, byBossCrash = false): void {
+    const idx = this.desks.indexOf(desk);
+    if (idx === -1) return;
+    this.desks.splice(idx, 1);
+    const cx = desk.x + desk.w / 2;
+    const cy = desk.y + desk.h / 2;
+
+    this.audio.play('deskBreak');
+    this.addShake(byBossCrash ? 9 : 4, byBossCrash ? 0.3 : 0.16);
+    this.spawnParticles(cx, cy, desk.fragile ? '#facc15' : '#b45309', 16, 210);
+
+    // Drawer loot surprise!
+    const r = Math.random();
+    if (r < 0.45) {
+      const count = desk.fragile ? 3 : 2;
+      for (let i = 0; i < count; i++) {
+        this.spawnPickup('coin', cx + randomRange(-24, 24), cy + randomRange(-20, 20), Math.round(10 * this.stage.coinScale));
+      }
+      this.spawnFloatText(cx, cy - 16, '🪙 抽屜零用錢！', '#eab308', 18);
+    } else if (r < 0.77) {
+      this.spawnPickup('heal', cx, cy, 32);
+      this.spawnFloatText(cx, cy - 16, '🍗 營養午餐！', '#16a34a', 18);
+    } else if (r < 0.9) {
+      this.spawnPickup('magnet', cx, cy, 1);
+      this.spawnFloatText(cx, cy - 16, '🧲 抽屜磁鐵！', '#7c3aed', 18);
+    } else {
+      // Table-flip AoE shockwave!
+      this.spawnFloatText(cx, cy - 18, '💥 翻桌啦！', '#dc2626', 22);
+      this.spawnPickup('coin', cx, cy, Math.round(18 * this.stage.coinScale));
+      const snapEnemies = [...this.enemies];
+      for (const e of snapEnemies) {
+        const dx = e.x - cx;
+        const dy = e.y - cy;
+        const dist = Math.hypot(dx, dy) || 1;
+        if (dist <= 165) {
+          this.damageEnemy(e, 48 * this.getDamageMult(), (dx / dist) * 320, (dy / dist) * 320);
+        }
+      }
+    }
   }
 
   private findNearestEnemy(maxRange = Infinity, exclude?: Set<number>): Enemy | null {
@@ -965,6 +1063,16 @@ export class SurvivorEngine {
             const ang = Math.atan2(dy, dx);
             if (Math.abs(normalizeAngle(ang - dir)) <= arc / 2 + 0.18) {
               this.damageEnemy(e, dmg, Math.cos(ang) * 280, Math.sin(ang) * 280);
+            }
+          }
+        }
+        for (const dk of [...this.desks]) {
+          const dcx = dk.x + dk.w / 2 - this.player.x;
+          const dcy = dk.y + dk.h / 2 - this.player.y;
+          if (Math.hypot(dcx, dcy) <= s.radius + Math.max(dk.w, dk.h) * 0.48) {
+            const ang = Math.atan2(dcy, dcx);
+            if (Math.abs(normalizeAngle(ang - dir)) <= arc / 2 + 0.25) {
+              this.damageDesk(dk, dmg * 0.9);
             }
           }
         }
@@ -1324,6 +1432,62 @@ export class SurvivorEngine {
     this.player.x = clamp(this.player.x + this.player.vx * dt, 24, WORLD_W - 24);
     this.player.y = clamp(this.player.y + this.player.vy * dt, 24, WORLD_H - 24);
 
+    // Desk collision vs. Dash Vaulting!
+    if (this.vaultMsgCooldown > 0) this.vaultMsgCooldown -= dt;
+    for (const d of this.desks) {
+      if (d.hitFlash > 0) d.hitFlash = Math.max(0, d.hitFlash - dt);
+    }
+    this.vaultingDesk = false;
+    if (this.player.dashTimer > 0) {
+      for (const d of this.desks) {
+        if (this.resolveCircleDesk(this.player.x, this.player.y, this.player.radius, d).hit) {
+          this.vaultingDesk = true;
+          if (this.vaultMsgCooldown <= 0) {
+            this.vaultMsgCooldown = 0.65;
+            this.spawnFloatText(this.player.x, this.player.y - 34, '翻桌！', '#38bdf8', 19);
+          }
+          break;
+        }
+      }
+    } else {
+      for (const d of this.desks) {
+        const res = this.resolveCircleDesk(this.player.x, this.player.y, this.player.radius, d);
+        if (res.hit) {
+          this.player.x += res.nx * res.overlap;
+          this.player.y += res.ny * res.overlap;
+        }
+      }
+    }
+
+    // Long-stage desk replenishment so cover & loot stay lively
+    if (this.desks.length < 12) {
+      this.deskRespawnTimer -= dt;
+      if (this.deskRespawnTimer <= 0) {
+        this.deskRespawnTimer = 35;
+        const pos = this.getSpawnPositionAroundCamera();
+        const style: DeskObstacle['style'] =
+          this.stage.id === 'chalkboard'
+            ? 'chalk'
+            : this.stage.id === 'blueprint'
+              ? 'drafting'
+              : this.stage.id === 'exam'
+                ? 'exam'
+                : 'wood';
+        this.desks.push({
+          id: this.nextDeskId++,
+          x: clamp(pos.x, 180, WORLD_W - 280),
+          y: clamp(pos.y, 180, WORLD_H - 260),
+          w: style === 'drafting' ? 106 : 88,
+          h: style === 'drafting' ? 56 : 50,
+          hp: 75,
+          maxHp: 75,
+          fragile: true,
+          hitFlash: 0,
+          style,
+        });
+      }
+    }
+
     if (Math.hypot(this.player.vx, this.player.vy) > 10) {
       if (this.player.dashTimer <= 0) {
         this.player.lastMoveAngle = Math.atan2(this.player.vy, this.player.vx);
@@ -1456,7 +1620,11 @@ export class SurvivorEngine {
       const moveMult = e.isBoss ? Math.max(0.75, e.slowFactor) : e.slowFactor;
 
       if (e.isBoss) {
-        if (e.telegraphTimer > 0) {
+        if (e.stunTimer > 0) {
+          e.stunTimer = Math.max(0, e.stunTimer - dt);
+          e.x += e.knockX * dt;
+          e.y += e.knockY * dt;
+        } else if (e.telegraphTimer > 0) {
           e.telegraphTimer -= dt;
           if (e.telegraphTimer <= 0 && (e.bossKind === 'redGiant' || e.bossKind === 'examOverlord')) {
             e.dashTimer = 0.54;
@@ -1468,6 +1636,17 @@ export class SurvivorEngine {
           e.dashTimer -= dt;
           e.x += e.dashVx * dt;
           e.y += e.dashVy * dt;
+          // Boss crashing into a desk smashes it & gets stunned!
+          for (const dk of [...this.desks]) {
+            if (this.resolveCircleDesk(e.x, e.y, e.radius, dk).hit) {
+              this.destroyDesk(dk, true);
+              e.dashTimer = 0;
+              e.stunTimer = 1.6;
+              this.damageEnemy(e, Math.round(e.maxHp * 0.05), 0, 0);
+              this.spawnFloatText(e.x, e.y - e.radius - 28, '💫 撞桌暈眩！', '#facc15', 22);
+              break;
+            }
+          }
         } else {
           e.vx = nx * e.speed * moveMult;
           e.vy = ny * e.speed * moveMult;
@@ -1589,6 +1768,14 @@ export class SurvivorEngine {
 
       e.knockX *= Math.pow(0.02, dt);
       e.knockY *= Math.pow(0.02, dt);
+      // Smooth slide around desks
+      for (const dk of this.desks) {
+        const res = this.resolveCircleDesk(e.x, e.y, e.radius, dk);
+        if (res.hit) {
+          e.x += res.nx * res.overlap;
+          e.y += res.ny * res.overlap;
+        }
+      }
       e.x = clamp(e.x, 24, WORLD_W - 24);
       e.y = clamp(e.y, 24, WORLD_H - 24);
       e.facing = dx >= 0 ? 1 : -1;
@@ -1716,6 +1903,11 @@ export class SurvivorEngine {
               this.damageEnemy(e, p.damage, 0, 0);
             }
           }
+          for (const dk of [...this.desks]) {
+            if (this.resolveCircleDesk(p.x, p.y, p.aoeRadius, dk).hit) {
+              this.damageDesk(dk, p.damage * 0.85);
+            }
+          }
           this.projectiles.splice(i, 1);
           continue;
         }
@@ -1730,6 +1922,40 @@ export class SurvivorEngine {
       }
 
       if (p.kind !== 'inkbomb') {
+        // Desk collision for player projectiles
+        let hitDeskRemoved = false;
+        for (const dk of [...this.desks]) {
+          const res = this.resolveCircleDesk(p.x, p.y, p.radius, dk);
+          if (!res.hit) continue;
+          if (p.kind === 'pencil' || p.kind === 'staple') {
+            this.damageDesk(dk, p.damage * 0.7);
+            this.projectiles.splice(i, 1);
+            hitDeskRemoved = true;
+            break;
+          } else if (p.kind === 'compass') {
+            p.x += res.nx * res.overlap;
+            p.y += res.ny * res.overlap;
+            if (Math.abs(res.nx) > Math.abs(res.ny)) p.vx = -p.vx;
+            else p.vy = -p.vy;
+            p.angle = Math.atan2(p.vy, p.vx);
+            this.damageDesk(dk, p.damage * 0.6);
+            this.audio.play('ricochet');
+            p.bouncesLeft--;
+            if (p.bouncesLeft < 0) {
+              this.projectiles.splice(i, 1);
+              hitDeskRemoved = true;
+              break;
+            }
+          } else if (p.kind === 'ruler') {
+            const dKey = -dk.id;
+            if (!p.hitIds.has(dKey)) {
+              p.hitIds.add(dKey);
+              this.damageDesk(dk, p.damage * 0.55);
+            }
+          }
+        }
+        if (hitDeskRemoved) continue;
+
         const hitList = [...this.enemies];
         let removed = false;
         for (const e of hitList) {
@@ -1821,6 +2047,17 @@ export class SurvivorEngine {
         this.enemyBullets.splice(i, 1);
         continue;
       }
+      // Desks act as solid cover against enemy ink bullets!
+      let blocked = false;
+      for (const dk of [...this.desks]) {
+        if (this.resolveCircleDesk(b.x, b.y, b.radius, dk).hit) {
+          this.damageDesk(dk, 10);
+          this.enemyBullets.splice(i, 1);
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
       if (b.life <= 0) this.enemyBullets.splice(i, 1);
     }
 
@@ -1993,6 +2230,8 @@ export class SurvivorEngine {
       particles: this.particles,
       floatingTexts: this.floatingTexts,
       dashGhosts: this.dashGhosts,
+      desks: this.desks,
+      vaultingDesk: this.vaultingDesk,
       landmarks: this.landmarks,
       joystick: this.joystick,
       isMenu: this.phase === 'menu' || this.phase === 'shop',
