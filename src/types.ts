@@ -13,7 +13,8 @@ export type WeaponId =
   | 'scissors'
   | 'compass'
   | 'tape'
-  | 'protractor';
+  | 'protractor'
+  | 'chalkhammer';
 
 export type PassiveId = 'maxHp' | 'cooldown' | 'damage' | 'speed' | 'magnet' | 'regen';
 export type EnemyKind = 'grunt' | 'runner' | 'tank' | 'shooter' | 'bomber';
@@ -349,6 +350,9 @@ export interface Enemy {
   eraserHitCooldown: number;
   fuseTimer: number;
   stunTimer: number;
+  hopZ: number;
+  hopVz: number;
+  squash: number;
 }
 
 export type ObstacleKind =
@@ -488,6 +492,28 @@ export interface SlashFx {
   life: number;
   maxLife: number;
   evolved?: boolean;
+  dir?: number;
+}
+
+export interface ImpactFx {
+  kind: 'spark' | 'ring' | 'cross';
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface SlamFx {
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  evolved?: boolean;
 }
 
 export interface WaveFx {
@@ -545,6 +571,7 @@ export interface FloatingText {
   life: number;
   maxLife: number;
   size: number;
+  crit?: boolean;
 }
 
 export interface Particle {

@@ -221,6 +221,28 @@ export const WEAPON_MAP: Record<WeaponId, WeaponMeta> = {
       stats: { damage: 88, cooldown: 1.02, count: 2, pierce: 99, radius: 275, duration: 0.62, speed: 0, desc: '超進化：雙層 360° 黃金幾何脈衝砲！' },
     },
   },
+  chalkhammer: {
+    id: 'chalkhammer',
+    name: '巨型板擦重槌',
+    icon: '🔨',
+    color: '#b45309',
+    role: '重型近戰',
+    summary: '高舉巨型板擦重擊地面，震飛敵人並造成短暫暈眩',
+    levels: [
+      { damage: 42, cooldown: 1.75, count: 1, pierce: 99, radius: 78, duration: 0.36, speed: 0, desc: '向前重槌砸地，震飛敵人並暈眩 0.6s' },
+      { damage: 54, cooldown: 1.6, count: 1, pierce: 99, radius: 88, duration: 0.38, speed: 0, desc: '衝擊半徑擴大至 88，傷害 54' },
+      { damage: 68, cooldown: 1.45, count: 1, pierce: 99, radius: 98, duration: 0.38, speed: 0, desc: '巨力震飛與暈眩，傷害提升至 68' },
+      { damage: 84, cooldown: 1.32, count: 2, pierce: 99, radius: 108, duration: 0.4, speed: 0, desc: '往前連砸 2 發重槌衝擊！' },
+      { damage: 105, cooldown: 1.18, count: 2, pierce: 99, radius: 122, duration: 0.4, speed: 0, desc: 'MAX：雙重巨型粉筆灰地震波！' },
+    ],
+    evolution: {
+      name: '教鞭雷神重槌',
+      icon: '⚡',
+      passiveId: 'damage',
+      color: '#f59e0b',
+      stats: { damage: 165, cooldown: 0.86, count: 2, pierce: 99, radius: 155, duration: 0.44, speed: 0, desc: '超進化：雷電雙連重槌震碎地面＋大範圍暈眩！' },
+    },
+  },
 };
 
 export const ALL_WEAPON_IDS: readonly WeaponId[] = [
@@ -234,6 +256,13 @@ export const ALL_WEAPON_IDS: readonly WeaponId[] = [
   'compass',
   'tape',
   'protractor',
+  'chalkhammer',
 ];
 
-export const STARTER_WEAPON_IDS: readonly WeaponId[] = ['pencil', 'eraser', 'scissors', 'stapler'];
+export const STARTER_WEAPON_IDS: readonly WeaponId[] = [
+  'pencil',
+  'eraser',
+  'scissors',
+  'stapler',
+  'chalkhammer',
+];

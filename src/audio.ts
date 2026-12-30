@@ -10,6 +10,8 @@ export type SfxName =
   | 'dash'
   | 'dashReady'
   | 'hit'
+  | 'meleeHit'
+  | 'hammerSlam'
   | 'kill'
   | 'xp'
   | 'coin'
@@ -359,6 +361,18 @@ export class SoundEngine {
       case 'hit':
         if (!this.canPlay('hit', 58)) return;
         this.tone(260, 115, 0.045, 'square', 0.035);
+        break;
+      case 'meleeHit':
+        if (!this.canPlay('meleeHit', 45)) return;
+        this.tone(185, 62, 0.09, 'triangle', 0.11, 0);
+        this.noiseBurst(0.05, 'bandpass', 2200, 900, 0.095, 0);
+        this.tone(540, 180, 0.045, 'square', 0.04, 0.01);
+        break;
+      case 'hammerSlam':
+        this.tone(135, 36, 0.28, 'sine', 0.18, 0);
+        this.tone(220, 58, 0.19, 'sawtooth', 0.095, 0);
+        this.noiseBurst(0.24, 'lowpass', 1400, 220, 0.16, 0);
+        this.noiseBurst(0.09, 'highpass', 2800, 1200, 0.09, 0.01);
         break;
       case 'kill':
         if (!this.canPlay('kill', 65)) return;

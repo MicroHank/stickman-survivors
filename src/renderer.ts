@@ -13,6 +13,7 @@ import {
   type FlyingProp,
   type HatId,
   type HazardZone,
+  type ImpactFx,
   type InkPuddle,
   type JoystickState,
   type LightningFx,
@@ -21,6 +22,7 @@ import {
   type Pickup,
   type PlayerState,
   type Projectile,
+  type SlamFx,
   type SlashFx,
   type StageMeta,
   type TapeTrap,
@@ -50,6 +52,8 @@ export interface RenderState {
   tapeTraps: TapeTrap[];
   slashEffects: SlashFx[];
   waveEffects: WaveFx[];
+  impacts: ImpactFx[];
+  slamEffects: SlamFx[];
   beams: BeamTelegraph[];
   lightnings: LightningFx[];
   pickups: Pickup[];
@@ -61,6 +65,9 @@ export interface RenderState {
   hazardZones: HazardZone[];
   flyingProps: FlyingProp[];
   vaultingDesk: boolean;
+  meleeSwingTimer: number;
+  meleeSwingAngle: number;
+  meleeSwingKind: 'scissors' | 'chalkhammer' | null;
   characterId: CharacterId;
   hatId: HatId;
   isNapping: boolean;
@@ -80,7 +87,7 @@ function drawStageBackground(
   viewH: number
 ): void {
   g.fillStyle = stage.bgColor;
-  g.fillRect(camX - 40, camY - 40, viewW + 80, viewH + 80);
+  g.fillRect(camX - 60, camY - 60, viewW + 120, viewH + 120);
 
   const grid = 60;
   const startX = Math.max(0, Math.floor(camX / grid) * grid);
@@ -105,7 +112,7 @@ function drawStageBackground(
   const mStartX = Math.max(0, Math.floor(camX / major) * major);
   const mStartY = Math.max(0, Math.floor(camY / major) * major);
   g.strokeStyle = stage.majorGridColor;
-  g.lineWidth = 1.5;
+  g.lineWidth = 1.6;
   g.beginPath();
   for (let x = mStartX; x <= endX; x += major) {
     g.moveTo(x, startY);
@@ -116,6 +123,14 @@ function drawStageBackground(
     g.lineTo(endX, y);
   }
   g.stroke();
+
+  // Subtle 2.5D tile intersection ticks for floor plane readability
+  g.fillStyle = stage.darkTheme ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)';
+  for (let x = mStartX; x <= endX; x += major) {
+    for (let y = mStartY; y <= endY; y += major) {
+      g.fillRect(x - 3, y - 3, 6, 6);
+    }
+  }
 
   // Quadrant coordinates A1 - D4
   const cols = ['A', 'B', 'C', 'D'];
@@ -135,21 +150,50 @@ function drawStageBackground(
   }
   g.restore();
 
-  // Dashed border wall
+  // Out-of-bounds diorama void shade
   g.save();
-  g.strokeStyle = stage.borderColor;
-  g.lineWidth = 6;
-  g.setLineDash([20, 14]);
-  g.strokeRect(0, 0, WORLD_W, WORLD_H);
-  g.restore();
+  g.fillStyle = stage.darkTheme ? 'rgba(0, 0, 0, 0.45)' : 'rgba(15, 23, 42, 0.14)';
+  if (camX < 0) g.fillRect(camX - 60, camY - 60, Math.abs(camX) + 60, viewH + 120);
+  if (camX + viewW > WORLD_W) g.fillRect(WORLD_W, camY - 60, camX + viewW - WORLD_W + 60, viewH + 120);
+  if (camY < 0) g.fillRect(0, camY - 60, WORLD_W, Math.abs(camY) + 60);
+  if (camY + viewH > WORLD_H) g.fillRect(0, WORLD_H, WORLD_W, camY + viewH - WORLD_H + 60);
 
-  // Out-of-bounds shade
-  g.save();
-  g.fillStyle = stage.darkTheme ? 'rgba(0, 0, 0, 0.35)' : 'rgba(15, 23, 42, 0.08)';
-  if (camX < 0) g.fillRect(camX - 40, camY - 40, Math.abs(camX) + 40, viewH + 80);
-  if (camX + viewW > WORLD_W) g.fillRect(WORLD_W, camY - 40, camX + viewW - WORLD_W + 40, viewH + 80);
-  if (camY < 0) g.fillRect(0, camY - 40, WORLD_W, Math.abs(camY) + 40);
-  if (camY + viewH > WORLD_H) g.fillRect(0, WORLD_H, WORLD_W, camY + viewH - WORLD_H + 40);
+  // 2.5D Extruded Diorama Arena Walls
+  const wallH = 28;
+  // Top extruded wall (front face + baseboard + soft floor shadow)
+  if (camY < 48) {
+    g.fillStyle = stage.darkTheme ? 'rgba(0,0,0,0.28)' : 'rgba(15,23,42,0.12)';
+    g.fillRect(0, 0, WORLD_W, 20);
+    g.fillStyle = stage.darkTheme ? '#243041' : '#cbd5e1';
+    g.fillRect(-16, -wallH, WORLD_W + 32, wallH);
+    g.fillStyle = stage.borderColor;
+    g.fillRect(-16, -wallH - 8, WORLD_W + 32, 9);
+    g.fillStyle = stage.darkTheme ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.18)';
+    g.fillRect(0, -4, WORLD_W, 4);
+  }
+  // Bottom diorama rim (thickness slab)
+  if (camY + viewH > WORLD_H - 40) {
+    g.fillStyle = stage.darkTheme ? '#1e293b' : '#94a3b8';
+    g.fillRect(-16, WORLD_H, WORLD_W + 32, 24);
+    g.fillStyle = stage.borderColor;
+    g.fillRect(-16, WORLD_H - 4, WORLD_W + 32, 6);
+  }
+  // Left & Right beveled walls
+  if (camX < 32) {
+    g.fillStyle = stage.darkTheme ? 'rgba(0,0,0,0.2)' : 'rgba(15,23,42,0.09)';
+    g.fillRect(0, 0, 14, WORLD_H);
+    g.fillStyle = stage.borderColor;
+    g.fillRect(-16, -wallH - 8, 16, WORLD_H + wallH + 32);
+  }
+  if (camX + viewW > WORLD_W - 32) {
+    g.fillStyle = stage.borderColor;
+    g.fillRect(WORLD_W, -wallH - 8, 16, WORLD_H + wallH + 32);
+  }
+
+  g.strokeStyle = stage.borderColor;
+  g.lineWidth = 4;
+  g.setLineDash([18, 12]);
+  g.strokeRect(2, 2, WORLD_W - 4, WORLD_H - 4);
   g.restore();
 }
 
@@ -315,22 +359,49 @@ function drawStickmanFigure(
     slowed?: boolean;
     isShooter?: boolean;
     isBomber?: boolean;
+    hopZ?: number;
+    squash?: number;
+    swingKind?: 'scissors' | 'chalkhammer' | null;
+    swingAngle?: number;
+    swingProgress?: number;
+    skipShadow?: boolean;
   } = {}
 ): void {
   const stroke = opts.flash ? '#fef08a' : opts.slowed ? '#38bdf8' : color;
   const swing = isMoving ? Math.sin(animPhase) * 0.68 : 0.12;
   const armSwing = isMoving ? Math.sin(animPhase + Math.PI) * 0.62 : 0.22;
   const bob = isMoving ? Math.abs(Math.sin(animPhase)) * 2.8 : Math.sin(animPhase * 0.6) * 1.1;
+  const hopZ = opts.hopZ ?? 0;
+  const sq = opts.squash ?? 0;
+  const sx = 1 + sq * 0.46;
+  const sy = 1 - sq * 0.34;
+  const f = opts.facing ?? 1;
+
+  // Anchored 2.5D contact shadow + directional cast shadow on floor
+  if (!opts.skipShadow) {
+    const shScale = Math.max(0.45, 1 - hopZ / 120);
+    g.save();
+    g.translate(x, y + 20 * scale);
+    g.scale(scale * shScale, scale * shScale);
+    // Soft directional sunlit cast shadow
+    g.fillStyle = 'rgba(15, 23, 42, 0.13)';
+    g.beginPath();
+    g.ellipse(8 + hopZ * 0.16, 2, 14, 5.2, 0.2, 0, Math.PI * 2);
+    g.fill();
+    // Crisp dark contact shadow under feet
+    g.fillStyle = 'rgba(15, 23, 42, 0.26)';
+    g.beginPath();
+    g.ellipse(0, 0, 10, 4.2, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
 
   g.save();
-  g.translate(x, y - bob * scale);
-  g.scale(scale, scale);
-
-  // Ground shadow
-  g.fillStyle = 'rgba(0, 0, 0, 0.2)';
-  g.beginPath();
-  g.ellipse(0, 20 + bob, 11, 4.5, 0, 0, Math.PI * 2);
-  g.fill();
+  // Pivot from feet so squash-and-stretch compresses toward the ground!
+  const footY = y + 20 * scale;
+  g.translate(x, footY - bob * scale - hopZ);
+  g.scale(scale * sx, scale * sy);
+  g.translate(0, -20);
 
   g.strokeStyle = stroke;
   g.lineWidth = lineWidth;
@@ -344,7 +415,6 @@ function drawStickmanFigure(
   g.fill();
   g.stroke();
 
-  const f = opts.facing ?? 1;
   if (opts.headband) {
     g.strokeStyle = opts.flash ? '#fff' : '#ef4444';
     g.lineWidth = 3.2;
@@ -366,7 +436,6 @@ function drawStickmanFigure(
   }
 
   if (opts.bossKind === 'bully') {
-    // Backward red cap + angry brow
     g.fillStyle = '#dc2626';
     g.strokeStyle = '#7f1d1d';
     g.lineWidth = 1.6;
@@ -375,13 +444,11 @@ function drawStickmanFigure(
     g.closePath();
     g.fill();
     g.stroke();
-    // Backward brim
     g.beginPath();
     g.moveTo(-7 * f, -17);
     g.lineTo(-16 * f, -15);
     g.lineWidth = 2.8;
     g.stroke();
-    // Angry brow
     g.strokeStyle = '#1e293b';
     g.lineWidth = 1.8;
     g.beginPath();
@@ -393,7 +460,6 @@ function drawStickmanFigure(
     g.strokeStyle = stroke;
     g.lineWidth = lineWidth;
   } else if (opts.bossKind === 'monitor') {
-    // Mini clipboard with '記' above head
     g.fillStyle = '#fef3c7';
     g.strokeStyle = '#7c3aed';
     g.lineWidth = 1.6;
@@ -409,7 +475,6 @@ function drawStickmanFigure(
     g.strokeStyle = stroke;
     g.lineWidth = lineWidth;
   } else if (opts.bossKind === 'homeroom') {
-    // Hair bun
     g.fillStyle = '#334155';
     g.strokeStyle = '#0f172a';
     g.lineWidth = 1.4;
@@ -417,7 +482,6 @@ function drawStickmanFigure(
     g.arc(-4 * f, -23.5, 4.2, 0, Math.PI * 2);
     g.fill();
     g.stroke();
-    // Round teacher glasses
     g.fillStyle = 'rgba(255,255,255,0.65)';
     g.strokeStyle = '#1e293b';
     g.lineWidth = 1.4;
@@ -436,7 +500,6 @@ function drawStickmanFigure(
     g.strokeStyle = stroke;
     g.lineWidth = lineWidth;
   } else if (opts.bossKind === 'dean') {
-    // Stern heavy brows
     g.strokeStyle = '#1e293b';
     g.lineWidth = 2.4;
     g.beginPath();
@@ -445,7 +508,6 @@ function drawStickmanFigure(
     g.moveTo(6, -17.5);
     g.lineTo(1, -15);
     g.stroke();
-    // Megaphone badge above head
     g.fillStyle = '#f97316';
     g.strokeStyle = '#7c2d12';
     g.lineWidth = 1.4;
@@ -461,7 +523,6 @@ function drawStickmanFigure(
     g.strokeStyle = stroke;
     g.lineWidth = lineWidth;
   } else if (opts.bossKind === 'instructor') {
-    // Dark green military peaked cap with gold star
     g.fillStyle = '#166534';
     g.strokeStyle = '#052e16';
     g.lineWidth = 1.6;
@@ -474,7 +535,6 @@ function drawStickmanFigure(
     g.closePath();
     g.fill();
     g.stroke();
-    // Cap visor
     g.fillStyle = '#052e16';
     g.beginPath();
     g.moveTo(-10, -19);
@@ -483,7 +543,6 @@ function drawStickmanFigure(
     g.lineTo(-8 * f, -16);
     g.closePath();
     g.fill();
-    // Gold star emblem
     g.fillStyle = '#facc15';
     g.beginPath();
     g.arc(0, -25, 2.6, 0, Math.PI * 2);
@@ -491,7 +550,6 @@ function drawStickmanFigure(
     g.strokeStyle = stroke;
     g.lineWidth = lineWidth;
   } else if (opts.bossKind === 'auntie') {
-    // Pink hairnet puff
     g.fillStyle = '#f472b6';
     g.strokeStyle = '#9d174d';
     g.lineWidth = 1.6;
@@ -509,7 +567,6 @@ function drawStickmanFigure(
     g.strokeStyle = stroke;
     g.lineWidth = lineWidth;
   } else if (opts.bossKind === 'science') {
-    // Lab safety goggles
     g.fillStyle = '#2dd4bf';
     g.strokeStyle = '#115e59';
     g.lineWidth = 1.6;
@@ -522,7 +579,6 @@ function drawStickmanFigure(
     g.strokeStyle = stroke;
     g.lineWidth = lineWidth;
   } else if (opts.bossKind === 'principal') {
-    // Golden crown
     g.fillStyle = '#facc15';
     g.strokeStyle = '#854d0e';
     g.lineWidth = 1.6;
@@ -555,7 +611,57 @@ function drawStickmanFigure(
   g.lineTo(-Math.sin(armSwing) * 12, 6 + Math.cos(armSwing) * 4);
   g.stroke();
 
-  // Character / unlockable hats for player
+  // Physical Held Melee Weapon during swings!
+  if (opts.swingKind && opts.swingProgress !== undefined) {
+    const t = opts.swingProgress; // 0 (start) -> 1 (end)
+    g.save();
+    g.translate(0, -1);
+    const swingAng = opts.swingAngle ?? 0;
+    if (opts.swingKind === 'scissors') {
+      const sweep = swingAng + (t - 0.5) * 2.1;
+      g.rotate(sweep);
+      g.fillStyle = '#e2e8f0';
+      g.strokeStyle = '#475569';
+      g.lineWidth = 1.8;
+      g.beginPath();
+      g.moveTo(8, -2);
+      g.lineTo(36, -5);
+      g.lineTo(38, 0);
+      g.lineTo(8, 2);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#f43f5e';
+      g.beginPath();
+      g.arc(9, -4, 4, 0, Math.PI * 2);
+      g.arc(9, 4, 4, 0, Math.PI * 2);
+      g.fill();
+    } else if (opts.swingKind === 'chalkhammer') {
+      const slamEase = t < 0.35 ? -1.4 + t * 2.0 : -0.7 + ((t - 0.35) / 0.65) * 1.4;
+      g.rotate(swingAng + slamEase * 0.65);
+      g.strokeStyle = '#78350f';
+      g.lineWidth = 4;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(32, 0);
+      g.stroke();
+      // Giant chalkboard eraser head
+      g.fillStyle = '#facc15';
+      g.strokeStyle = '#1e293b';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.roundRect(26, -12, 16, 24, 3);
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#2563eb';
+      g.fillRect(26, -12, 6, 24);
+    }
+    g.restore();
+    g.strokeStyle = stroke;
+    g.lineWidth = lineWidth;
+  }
+
+  // Player unlockable hats
   if (!opts.bossKind && opts.hatId && opts.hatId !== 'none') {
     if (opts.hatId === 'sunglasses') {
       g.fillStyle = '#0f172a';
@@ -612,7 +718,7 @@ function drawStickmanFigure(
     g.fillText('Zzz', 10, -27);
   }
 
-  // Boss torso accessories (armband / necktie / whistle badge / apron)
+  // Boss torso accessories
   if (opts.bossKind === 'monitor') {
     g.fillStyle = '#dc2626';
     g.fillRect(Math.sin(armSwing) * 6 - 3, 1.5 + Math.cos(armSwing) * 2, 6, 3.6);
@@ -641,7 +747,6 @@ function drawStickmanFigure(
     g.fill();
   }
 
-  // Bomber white tape dot on chest
   if (opts.isBomber) {
     g.fillStyle = '#fb923c';
     g.beginPath();
@@ -667,6 +772,395 @@ function drawStickmanFigure(
   g.restore();
 }
 
+function drawSpringpad(g: CanvasRenderingContext2D, d: MapObstacle, time: number): void {
+  const ready = d.cooldown <= 0;
+  const bounce = ready ? Math.sin(time * 7 + d.id) * 2.5 : 0;
+  g.save();
+  // Cast ground shadow
+  g.fillStyle = 'rgba(15, 23, 42, 0.2)';
+  g.beginPath();
+  g.roundRect(d.x + 4, d.y + 6, d.w, d.h, 10);
+  g.fill();
+  // Extruded side thickness
+  g.fillStyle = ready ? '#ca8a04' : '#64748b';
+  g.beginPath();
+  g.roundRect(d.x, d.y + 4, d.w, d.h, 10);
+  g.fill();
+  // Top pad surface
+  g.fillStyle = ready ? '#facc15' : '#94a3b8';
+  g.strokeStyle = ready ? '#1e40af' : '#475569';
+  g.lineWidth = 2.8;
+  g.beginPath();
+  g.roundRect(d.x, d.y - 4 + bounce, d.w, d.h - 2, 10);
+  g.fill();
+  g.stroke();
+  // Blue eraser sleeve
+  g.fillStyle = ready ? '#2563eb' : '#64748b';
+  g.fillRect(d.x + 4, d.y - 4 + bounce + d.h * 0.52, d.w - 8, d.h * 0.34);
+  g.fillStyle = '#fff';
+  g.font = '900 13px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(ready ? '▲ 彈跳 ▲' : '充能中', d.x + d.w / 2, d.y - 4 + bounce + d.h * 0.3);
+  g.restore();
+}
+
+function drawSingleObstacle25D(g: CanvasRenderingContext2D, d: MapObstacle, time: number): void {
+  g.save();
+  const flash = d.hitFlash > 0;
+
+  if (d.kind === 'desk') {
+    const ext = 18;
+    const palette =
+      d.style === 'chalk'
+        ? { top: '#6d5844', front: '#4a3b2e', leg: '#334155', edge: '#cbd5e1', chair: '#475569' }
+        : d.style === 'drafting'
+          ? { top: '#254a76', front: '#172f4d', leg: '#0f172a', edge: '#7dd3fc', chair: '#334155' }
+          : d.style === 'exam'
+            ? { top: '#ebd9b8', front: '#c2a67a', leg: '#78350f', edge: '#78350f', chair: '#64748b' }
+            : { top: '#dfa96e', front: '#b37d47', leg: '#713f12', edge: '#713f12', chair: '#64748b' };
+
+    // Ground directional cast shadow
+    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    g.beginPath();
+    g.roundRect(d.x + 8, d.y + 8, d.w, d.h + 4, 6);
+    g.fill();
+
+    // Wooden legs touching floor
+    g.fillStyle = palette.leg;
+    g.fillRect(d.x + 7, d.y + d.h - ext, 7, ext);
+    g.fillRect(d.x + d.w - 14, d.y + d.h - ext, 7, ext);
+
+    // Front chair backrest peeking from bottom edge
+    const cw = Math.round(d.w * 0.42);
+    const cx = d.x + (d.w - cw) / 2;
+    g.fillStyle = palette.chair;
+    g.strokeStyle = palette.edge;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.roundRect(cx, d.y + d.h - 14, cw, 16, 4);
+    g.fill();
+    g.stroke();
+
+    // Extruded desk drawer front face
+    g.fillStyle = flash ? '#fde047' : palette.front;
+    g.strokeStyle = palette.edge;
+    g.lineWidth = 2.2;
+    g.beginPath();
+    g.roundRect(d.x, d.y + d.h - ext - 12, d.w, 16, 3);
+    g.fill();
+    g.stroke();
+    // Drawer slot highlight
+    g.fillStyle = 'rgba(15, 23, 42, 0.32)';
+    g.fillRect(d.x + 14, d.y + d.h - ext - 6, d.w - 28, 5);
+
+    // Elevated desk top surface
+    const topY = d.y - ext;
+    g.fillStyle = flash ? '#fef08a' : palette.top;
+    g.strokeStyle = d.fragile ? '#f59e0b' : palette.edge;
+    g.lineWidth = d.fragile ? 3 : 2.6;
+    g.beginPath();
+    g.roundRect(d.x, topY, d.w, d.h - 6, 6);
+    g.fill();
+    g.stroke();
+
+    // Top specular rim highlight
+    g.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    g.fillRect(d.x + 4, topY + 2, d.w - 8, 4);
+
+    // Paper sheet on desk top
+    g.fillStyle = d.style === 'drafting' ? 'rgba(224,242,254,0.88)' : 'rgba(255,255,255,0.86)';
+    g.fillRect(d.x + 14, topY + 9, 26, 26);
+
+    if (d.style === 'exam' && d.seatNo !== undefined) {
+      g.fillStyle = '#991b1b';
+      g.font = '900 12px system-ui, sans-serif';
+      g.textAlign = 'right';
+      g.textBaseline = 'middle';
+      g.fillText(`#${String(d.seatNo).padStart(2, '0')}`, d.x + d.w - 10, topY + (d.h - 6) / 2);
+    }
+    if (d.fragile) {
+      const shine = 0.55 + 0.45 * Math.sin(time * 5 + d.id);
+      g.fillStyle = `rgba(250, 204, 21, ${shine})`;
+      g.fillRect(d.x + d.w / 2 - 14, topY + d.h - 11, 28, 4);
+    }
+  } else if (d.kind === 'bookshelf') {
+    const ext = 34;
+    g.fillStyle = 'rgba(15, 23, 42, 0.26)';
+    g.beginPath();
+    g.roundRect(d.x + 10, d.y + 8, d.w, d.h + 4, 6);
+    g.fill();
+
+    // Front tall bookcase cabinet
+    g.fillStyle = flash ? '#fde047' : '#78350f';
+    g.strokeStyle = '#451a03';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.roundRect(d.x, d.y + d.h - ext - 12, d.w, ext + 12, 4);
+    g.fill();
+    g.stroke();
+
+    // Two shelves of colorful book spines
+    const colors = ['#ef4444', '#3b82f6', '#22c55e', '#facc15', '#a855f7', '#fb923c', '#06b6d4'];
+    const shelfY1 = d.y + d.h - ext - 5;
+    const shelfY2 = shelfY1 + 20;
+    g.fillStyle = '#451a03';
+    g.fillRect(d.x + 6, shelfY1, d.w - 12, 16);
+    g.fillRect(d.x + 6, shelfY2, d.w - 12, 16);
+    for (let i = 0; i < 8; i++) {
+      g.fillStyle = colors[(i + d.id) % colors.length];
+      g.fillRect(d.x + 9 + i * 12.2, shelfY1 + 2, 9.5, 13);
+      g.fillStyle = colors[(i + d.id + 3) % colors.length];
+      g.fillRect(d.x + 9 + i * 12.2, shelfY2 + 2, 9.5, 13);
+    }
+
+    // Top flat wood cap
+    g.fillStyle = flash ? '#fef08a' : '#92400e';
+    g.strokeStyle = '#451a03';
+    g.lineWidth = 2.6;
+    g.beginPath();
+    g.roundRect(d.x, d.y - ext, d.w, 22, 4);
+    g.fill();
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    g.fillRect(d.x + 4, d.y - ext + 3, d.w - 8, 4);
+  } else if (d.kind === 'vending') {
+    const ext = 38;
+    g.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    g.beginPath();
+    g.roundRect(d.x + 10, d.y + 8, d.w, d.h + 4, 8);
+    g.fill();
+
+    // Tall body
+    g.fillStyle = flash ? '#fde047' : '#be185d';
+    g.strokeStyle = '#831843';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.roundRect(d.x, d.y - ext + 16, d.w, d.h + ext - 16, 6);
+    g.fill();
+    g.stroke();
+
+    // Glass display & tiny cans
+    g.fillStyle = '#fdf2f8';
+    g.fillRect(d.x + 8, d.y - ext + 22, d.w - 16, 36);
+    const canColors = ['#ef4444', '#38bdf8', '#22c55e', '#facc15'];
+    for (let r = 0; r < 2; r++) {
+      for (let c = 0; c < 4; c++) {
+        g.fillStyle = canColors[(c + r) % canColors.length];
+        g.fillRect(d.x + 12 + c * 10, d.y - ext + 27 + r * 15, 7, 11);
+      }
+    }
+    // Dispenser slot
+    g.fillStyle = '#1e293b';
+    g.fillRect(d.x + 10, d.y + d.h - 14, d.w - 20, 9);
+
+    // Top roof cap
+    g.fillStyle = flash ? '#fef08a' : '#f472b6';
+    g.strokeStyle = '#831843';
+    g.lineWidth = 2.6;
+    g.beginPath();
+    g.roundRect(d.x, d.y - ext, d.w, 19, 6);
+    g.fill();
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.3)';
+    g.fillRect(d.x + 5, d.y - ext + 3, d.w - 10, 4);
+  } else if (d.kind === 'watercooler') {
+    const cx = d.x + d.w / 2;
+    g.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    g.beginPath();
+    g.ellipse(cx + 6, d.y + d.h, d.w * 0.48, 10, 0, 0, Math.PI * 2);
+    g.fill();
+    // White cabinet body
+    g.fillStyle = flash ? '#fef08a' : '#e2e8f0';
+    g.strokeStyle = '#0284c7';
+    g.lineWidth = 2.6;
+    g.beginPath();
+    g.roundRect(d.x + 4, d.y - 2, d.w - 8, d.h + 2, 5);
+    g.fill();
+    g.stroke();
+    // Red & Blue taps
+    g.fillStyle = '#ef4444';
+    g.fillRect(cx - 10, d.y + 12, 6, 8);
+    g.fillStyle = '#2563eb';
+    g.fillRect(cx + 4, d.y + 12, 6, 8);
+    // 3D translucent water jug on top
+    g.fillStyle = '#38bdf8';
+    g.strokeStyle = '#0369a1';
+    g.lineWidth = 2.2;
+    g.beginPath();
+    g.roundRect(d.x + 6, d.y - 30, d.w - 12, 30, 11);
+    g.fill();
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.65)';
+    g.beginPath();
+    g.ellipse(cx - 5, d.y - 20 + Math.sin(time * 4 + d.id) * 1.5, 4, 8, -0.2, 0, Math.PI * 2);
+    g.fill();
+  } else if (d.kind === 'trashcan') {
+    const cx = d.x + d.w / 2;
+    const baseY = d.y + d.h - 4;
+    const r = d.w * 0.44;
+    g.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    g.beginPath();
+    g.ellipse(cx + 7, baseY + 2, r * 1.08, 9, 0, 0, Math.PI * 2);
+    g.fill();
+    // Cylinder body
+    g.fillStyle = flash ? '#fef08a' : '#64748b';
+    g.strokeStyle = '#1e293b';
+    g.lineWidth = 2.6;
+    g.beginPath();
+    g.roundRect(cx - r, baseY - 26, r * 2, 26, 7);
+    g.fill();
+    g.stroke();
+    // Top rim ellipse
+    g.fillStyle = '#94a3b8';
+    g.beginPath();
+    g.ellipse(cx, baseY - 24, r, 9, 0, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    // Crumpled paper balls inside
+    g.fillStyle = '#f8fafc';
+    g.beginPath();
+    g.arc(cx - 6, baseY - 25, 5.5, 0, Math.PI * 2);
+    g.arc(cx + 6, baseY - 23, 5, 0, Math.PI * 2);
+    g.fill();
+    g.font = '12px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('💨踢', cx, baseY - 39);
+  } else if (d.kind === 'alcohollamp') {
+    const cx = d.x + d.w / 2;
+    const baseY = d.y + d.h - 4;
+    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    g.beginPath();
+    g.ellipse(cx + 5, baseY + 2, 18, 7, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = flash ? '#fef08a' : '#fff7ed';
+    g.strokeStyle = '#ea580c';
+    g.lineWidth = 2.6;
+    g.beginPath();
+    g.roundRect(cx - 15, baseY - 18, 30, 18, 8);
+    g.fill();
+    g.stroke();
+    const fl = Math.sin(time * 16 + d.id) * 2;
+    g.font = '22px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('🔥', cx, baseY - 25 + fl);
+  } else if (d.kind === 'beaker') {
+    const cx = d.x + d.w / 2;
+    const baseY = d.y + d.h - 4;
+    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    g.beginPath();
+    g.ellipse(cx + 5, baseY + 2, 18, 7, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = flash ? '#fef08a' : '#ccfbf1';
+    g.strokeStyle = '#0d9488';
+    g.lineWidth = 2.6;
+    g.beginPath();
+    g.roundRect(cx - 15, baseY - 22, 30, 22, 6);
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#2dd4bf';
+    g.beginPath();
+    g.ellipse(cx, baseY - 20, 13, 5, 0, 0, Math.PI * 2);
+    g.fill();
+    g.font = '18px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('🧪', cx, baseY - 13);
+  } else {
+    // dustcan (3D red explosive drum)
+    const cx = d.x + d.w / 2;
+    const baseY = d.y + d.h - 4;
+    const r = d.w * 0.44;
+    const pulse = 0.65 + 0.35 * Math.sin(time * 6 + d.id);
+    g.fillStyle = 'rgba(15, 23, 42, 0.26)';
+    g.beginPath();
+    g.ellipse(cx + 7, baseY + 2, r * 1.1, 9, 0, 0, Math.PI * 2);
+    g.fill();
+    // Drum wall
+    g.fillStyle = flash ? '#fef08a' : '#b91c1c';
+    g.strokeStyle = `rgba(254, 240, 138, ${pulse})`;
+    g.lineWidth = 2.8;
+    g.beginPath();
+    g.roundRect(cx - r, baseY - 28, r * 2, 28, 7);
+    g.fill();
+    g.stroke();
+    // Yellow hazard band
+    g.fillStyle = '#facc15';
+    g.fillRect(cx - r + 2, baseY - 15, r * 2 - 4, 5);
+    // Drum top cap
+    g.fillStyle = flash ? '#fef08a' : '#ef4444';
+    g.beginPath();
+    g.ellipse(cx, baseY - 26, r, 9, 0, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#fef08a';
+    g.font = '900 17px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('!', cx, baseY - 26);
+  }
+
+  // HP bar floating above damaged obstacle
+  if (d.hp < d.maxHp) {
+    const bw = Math.max(32, d.w - 10);
+    const barY = d.y - (d.kind === 'bookshelf' || d.kind === 'vending' ? 46 : d.kind === 'desk' ? 28 : 38);
+    g.fillStyle = 'rgba(15, 23, 42, 0.5)';
+    g.fillRect(d.x + (d.w - bw) / 2, barY, bw, 4.5);
+    g.fillStyle = d.kind === 'dustcan' ? '#ef4444' : d.kind === 'watercooler' ? '#38bdf8' : '#facc15';
+    g.fillRect(d.x + (d.w - bw) / 2, barY, bw * Math.max(0, d.hp / d.maxHp), 4.5);
+  }
+
+  g.restore();
+}
+
+function drawChest3D(g: CanvasRenderingContext2D, pk: Pickup, time: number): void {
+  const bob = Math.sin(time * 5 + pk.bobPhase) * 3.5;
+  const glow = 1 + Math.sin(time * 8) * 0.1;
+  g.save();
+  // Ground shadow
+  g.fillStyle = 'rgba(15, 23, 42, 0.28)';
+  g.beginPath();
+  g.ellipse(pk.x + 2, pk.y + 12, 18, 6.5, 0, 0, Math.PI * 2);
+  g.fill();
+
+  g.translate(pk.x, pk.y + bob);
+  // Rotating golden aura rays
+  g.save();
+  g.rotate(time * 1.4);
+  g.fillStyle = 'rgba(250, 204, 21, 0.24)';
+  for (let i = 0; i < 6; i++) {
+    g.rotate(Math.PI / 3);
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(-5, -28);
+    g.lineTo(5, -28);
+    g.closePath();
+    g.fill();
+  }
+  g.restore();
+
+  g.scale(glow, glow);
+  // 3D golden pencil box body
+  g.fillStyle = '#d97706';
+  g.strokeStyle = '#78350f';
+  g.lineWidth = 2.6;
+  g.beginPath();
+  g.roundRect(-16, -6, 32, 16, 4);
+  g.fill();
+  g.stroke();
+  // Lid top face
+  g.fillStyle = '#facc15';
+  g.beginPath();
+  g.roundRect(-17, -14, 34, 11, 4);
+  g.fill();
+  g.stroke();
+  // Silver clasp
+  g.fillStyle = '#f8fafc';
+  g.fillRect(-4, -5, 8, 6);
+  g.restore();
+}
+
 export function renderGameFrame(
   g: CanvasRenderingContext2D,
   viewW: number,
@@ -682,7 +1176,7 @@ export function renderGameFrame(
   drawStageBackground(g, stage, camX, camY, worldViewW, worldViewH);
   drawLandmarks(g, state.landmarks, camX, camY, worldViewW, worldViewH);
 
-  // Icy watercooler splash zones (floor-level)
+  // Floor watercooler zones
   for (const wz of state.waterZones) {
     if (wz.x < camX - wz.radius || wz.x > camX + worldViewW + wz.radius) continue;
     const alpha = Math.min(1, wz.life / Math.min(0.8, wz.maxLife));
@@ -691,7 +1185,7 @@ export function renderGameFrame(
     g.globalAlpha = alpha * 0.42;
     g.fillStyle = '#38bdf8';
     g.beginPath();
-    g.ellipse(wz.x, wz.y, wz.radius + ripple, (wz.radius + ripple) * 0.82, 0, 0, Math.PI * 2);
+    g.ellipse(wz.x, wz.y, wz.radius + ripple, (wz.radius + ripple) * 0.72, 0, 0, Math.PI * 2);
     g.fill();
     g.strokeStyle = '#e0f2fe';
     g.lineWidth = 3;
@@ -706,7 +1200,7 @@ export function renderGameFrame(
     g.restore();
   }
 
-  // Lab hazard zones (alcohol lamp fire & beaker acid mist)
+  // Floor hazard zones (fire & acid)
   for (const hz of state.hazardZones) {
     if (hz.x < camX - hz.radius || hz.x > camX + worldViewW + hz.radius) continue;
     const alpha = Math.min(1, hz.life / Math.min(0.8, hz.maxLife));
@@ -715,7 +1209,7 @@ export function renderGameFrame(
     g.globalAlpha = alpha * (hz.kind === 'fire' ? 0.36 : 0.34);
     g.fillStyle = hz.kind === 'fire' ? '#f97316' : '#2dd4bf';
     g.beginPath();
-    g.arc(hz.x, hz.y, hz.radius + pulse, 0, Math.PI * 2);
+    g.ellipse(hz.x, hz.y, hz.radius + pulse, (hz.radius + pulse) * 0.78, 0, 0, Math.PI * 2);
     g.fill();
     g.globalAlpha = alpha * 0.85;
     g.strokeStyle = hz.hurtsPlayer ? '#ef4444' : hz.kind === 'fire' ? '#fef08a' : '#99f6e4';
@@ -728,120 +1222,36 @@ export function renderGameFrame(
     g.restore();
   }
 
-  // Campus Broadcast Event floor/world overlays
-  if (state.campusEvent) {
-    const ev = state.campusEvent;
-    if (ev.kind === 'popQuiz' && ev.quizCircles) {
-      for (const c of ev.quizCircles) {
-        const pulse = 1 + Math.sin(state.time * 5 + c.x) * 0.04;
-        g.save();
-        g.translate(c.x, c.y);
-        g.fillStyle = c.holdTimer > 0 ? 'rgba(56, 189, 248, 0.28)' : 'rgba(250, 204, 21, 0.18)';
-        g.strokeStyle = '#facc15';
-        g.lineWidth = 4;
-        g.setLineDash([10, 6]);
-        g.beginPath();
-        g.arc(0, 0, c.radius * pulse, 0, Math.PI * 2);
-        g.fill();
-        g.stroke();
-        g.setLineDash([]);
-        if (c.holdTimer > 0) {
-          const pct = Math.min(1, c.holdTimer / 1.25);
-          g.strokeStyle = '#22c55e';
-          g.lineWidth = 6;
-          g.beginPath();
-          g.arc(0, 0, c.radius - 6, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
-          g.stroke();
-        }
-        g.fillStyle = stage.darkTheme ? '#fef08a' : '#0f172a';
-        g.font = '900 22px system-ui, sans-serif';
-        g.textAlign = 'center';
-        g.fillText(c.label, 0, -10);
-        g.font = '900 15px "Microsoft JhengHei", system-ui, sans-serif';
-        g.fillText(c.text, 0, 14);
-        g.restore();
-      }
-    }
-    if (ev.kind === 'lunchCart' && ev.lunchCart) {
-      const ct = ev.lunchCart;
-      g.save();
-      g.translate(ct.x, ct.y);
-      g.fillStyle = ct.hitFlash > 0 ? '#fef08a' : '#f59e0b';
-      g.strokeStyle = '#78350f';
-      g.lineWidth = 3.2;
-      g.beginPath();
-      g.roundRect(-34, -24, 68, 48, 10);
-      g.fill();
-      g.stroke();
-      g.font = '26px system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText('🍱', 0, 1);
-      g.fillStyle = 'rgba(0,0,0,0.45)';
-      g.fillRect(-30, -35, 60, 6);
-      g.fillStyle = '#22c55e';
-      g.fillRect(-30, -35, 60 * Math.max(0, ct.hp / ct.maxHp), 6);
-      g.restore();
-    }
-    if (ev.kind === 'cleaningSweep' && ev.sweeps) {
-      for (const sw of ev.sweeps) {
-        g.save();
-        if (sw.telegraph > 0) {
-          g.fillStyle = 'rgba(239, 68, 68, 0.16)';
-          g.strokeStyle = 'rgba(239, 68, 68, 0.72)';
-          g.lineWidth = 3;
-          g.setLineDash([14, 10]);
-          g.fillRect(camX, sw.y - sw.h / 2, worldViewW, sw.h);
-          g.strokeRect(camX, sw.y - sw.h / 2, worldViewW, sw.h);
-          g.fillStyle = '#ef4444';
-          g.font = '900 18px "Microsoft JhengHei", system-ui, sans-serif';
-          g.textAlign = 'center';
-          g.fillText(`🧹 巨型掃把即將橫掃 (${sw.telegraph.toFixed(1)}s)`, camX + worldViewW / 2, sw.y + 6);
-        } else {
-          g.fillStyle = 'rgba(217, 119, 6, 0.9)';
-          g.strokeStyle = '#78350f';
-          g.lineWidth = 4;
-          g.beginPath();
-          g.roundRect(sw.x - sw.w / 2, sw.y - sw.h / 2, sw.w, sw.h, 12);
-          g.fill();
-          g.stroke();
-          g.font = '44px system-ui, sans-serif';
-          g.textAlign = 'center';
-          g.textBaseline = 'middle';
-          g.fillText('🧹', sw.x, sw.y);
-        }
-        g.restore();
-      }
-    }
-  }
-
-  drawObstacles(g, state.obstacles, camX, camY, worldViewW, worldViewH, state.time);
-
-  // Flying kicked trashcans (bowling props)
-  for (const fp of state.flyingProps) {
+  // 2.5D Ground Slam Craters (floor layer)
+  for (const sl of state.slamEffects) {
+    const t = 1 - Math.max(0, sl.life / sl.maxLife);
+    const alpha = Math.max(0, 1 - t);
     g.save();
-    g.translate(fp.x, fp.y);
-    g.rotate(fp.angle);
-    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    g.translate(sl.x, sl.y);
+    g.scale(1, 0.72); // 2.5D foreshortening
+    // Expanding dust ring
+    g.strokeStyle = sl.evolved
+      ? `rgba(250, 204, 21, ${alpha * 0.92})`
+      : `rgba(226, 232, 240, ${alpha * 0.9})`;
+    g.lineWidth = 10 * alpha + 3;
     g.beginPath();
-    g.arc(3, 5, fp.radius, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#64748b';
-    g.strokeStyle = '#0f172a';
-    g.lineWidth = 3;
-    g.beginPath();
-    g.arc(0, 0, fp.radius, 0, Math.PI * 2);
-    g.fill();
+    g.arc(0, 0, sl.radius * (0.35 + t * 0.72), 0, Math.PI * 2);
     g.stroke();
-    g.strokeStyle = '#f8fafc';
-    g.lineWidth = 2;
-    g.beginPath();
-    g.arc(0, 0, fp.radius - 6, 0, Math.PI * 1.4);
-    g.stroke();
-    g.font = '18px system-ui, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText('🗑️', 0, 1);
+    // Cracked floor star lines
+    g.strokeStyle = sl.evolved
+      ? `rgba(245, 158, 11, ${alpha})`
+      : stage.darkTheme
+        ? `rgba(248, 250, 252, ${alpha * 0.6})`
+        : `rgba(15, 23, 42, ${alpha * 0.5})`;
+    g.lineWidth = 2.6;
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI * 2) / 8 + sl.angle;
+      g.beginPath();
+      g.moveTo(Math.cos(a) * 10, Math.sin(a) * 10);
+      g.lineTo(Math.cos(a + 0.08) * sl.radius * 0.52, Math.sin(a + 0.08) * sl.radius * 0.52);
+      g.lineTo(Math.cos(a - 0.04) * sl.radius * 0.85, Math.sin(a - 0.04) * sl.radius * 0.85);
+      g.stroke();
+    }
     g.restore();
   }
 
@@ -853,7 +1263,7 @@ export function renderGameFrame(
     g.translate(t.x, t.y);
     g.rotate(t.angle);
     g.globalAlpha = alpha * 0.72;
-    g.fillStyle = t.evolved ? '#fde047' : stage.darkTheme ? '#fef08a' : '#fde047';
+    g.fillStyle = '#fde047';
     g.strokeStyle = t.evolved ? '#0f172a' : '#ca8a04';
     g.lineWidth = t.evolved ? 3 : 2;
     g.fillRect(-t.width / 2, -t.height / 2, t.width, t.height);
@@ -876,7 +1286,7 @@ export function renderGameFrame(
     if (isBlackhole) {
       g.fillStyle = `rgba(46, 16, 101, ${alpha})`;
       g.beginPath();
-      g.ellipse(pd.x, pd.y, pd.radius, pd.radius * 0.85, 0, 0, Math.PI * 2);
+      g.ellipse(pd.x, pd.y, pd.radius, pd.radius * 0.76, 0, 0, Math.PI * 2);
       g.fill();
       g.strokeStyle = `rgba(192, 132, 252, ${Math.min(1, alpha + 0.25)})`;
       g.lineWidth = 3.5;
@@ -886,7 +1296,7 @@ export function renderGameFrame(
     } else {
       g.fillStyle = stage.darkTheme ? `rgba(196, 181, 253, ${alpha * 0.55})` : `rgba(15, 23, 42, ${alpha})`;
       g.beginPath();
-      g.ellipse(pd.x, pd.y, pd.radius, pd.radius * 0.78, 0, 0, Math.PI * 2);
+      g.ellipse(pd.x, pd.y, pd.radius, pd.radius * 0.72, 0, 0, Math.PI * 2);
       g.fill();
       g.strokeStyle = stage.darkTheme ? `rgba(221, 214, 254, ${alpha})` : `rgba(30, 41, 59, ${alpha * 1.1})`;
       g.lineWidth = 2;
@@ -895,13 +1305,120 @@ export function renderGameFrame(
     g.restore();
   }
 
-  // Pickups
+  // Campus Broadcast Event floor overlays (quiz circles & sweep telegraph)
+  if (state.campusEvent?.kind === 'popQuiz' && state.campusEvent.quizCircles) {
+    for (const c of state.campusEvent.quizCircles) {
+      const pulse = 1 + Math.sin(state.time * 5 + c.x) * 0.04;
+      g.save();
+      g.translate(c.x, c.y);
+      g.fillStyle = c.holdTimer > 0 ? 'rgba(56, 189, 248, 0.28)' : 'rgba(250, 204, 21, 0.18)';
+      g.strokeStyle = '#facc15';
+      g.lineWidth = 4;
+      g.setLineDash([10, 6]);
+      g.beginPath();
+      g.arc(0, 0, c.radius * pulse, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.setLineDash([]);
+      if (c.holdTimer > 0) {
+        const pct = Math.min(1, c.holdTimer / 1.25);
+        g.strokeStyle = '#22c55e';
+        g.lineWidth = 6;
+        g.beginPath();
+        g.arc(0, 0, c.radius - 6, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+        g.stroke();
+      }
+      g.fillStyle = stage.darkTheme ? '#fef08a' : '#0f172a';
+      g.font = '900 22px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.fillText(c.label, 0, -10);
+      g.font = '900 15px "Microsoft JhengHei", system-ui, sans-serif';
+      g.fillText(c.text, 0, 14);
+      g.restore();
+    }
+  }
+  if (state.campusEvent?.kind === 'cleaningSweep' && state.campusEvent.sweeps) {
+    for (const sw of state.campusEvent.sweeps) {
+      g.save();
+      if (sw.telegraph > 0) {
+        g.fillStyle = 'rgba(239, 68, 68, 0.16)';
+        g.strokeStyle = 'rgba(239, 68, 68, 0.72)';
+        g.lineWidth = 3;
+        g.setLineDash([14, 10]);
+        g.fillRect(camX, sw.y - sw.h / 2, worldViewW, sw.h);
+        g.strokeRect(camX, sw.y - sw.h / 2, worldViewW, sw.h);
+        g.fillStyle = '#ef4444';
+        g.font = '900 18px "Microsoft JhengHei", system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.fillText(`🧹 巨型掃把即將橫掃 (${sw.telegraph.toFixed(1)}s)`, camX + worldViewW / 2, sw.y + 6);
+      } else {
+        g.fillStyle = 'rgba(217, 119, 6, 0.9)';
+        g.strokeStyle = '#78350f';
+        g.lineWidth = 4;
+        g.beginPath();
+        g.roundRect(sw.x - sw.w / 2, sw.y - sw.h / 2, sw.w, sw.h, 12);
+        g.fill();
+        g.stroke();
+        g.font = '44px system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('🧹', sw.x, sw.y);
+      }
+      g.restore();
+    }
+  }
+
+  // Floor springpads
+  for (const ob of state.obstacles) {
+    if (ob.kind !== 'springpad') continue;
+    if (ob.x + ob.w < camX - 40 || ob.x > camX + worldViewW + 40 || ob.y + ob.h < camY - 40 || ob.y > camY + worldViewH + 40) continue;
+    drawSpringpad(g, ob, state.time);
+  }
+
+  // Boss dash telegraph lines (floor layer)
+  for (const e of state.enemies) {
+    if (
+      e.isBoss &&
+      e.telegraphTimer > 0 &&
+      (e.bossKind === 'bully' ||
+        e.bossKind === 'homeroom' ||
+        e.bossKind === 'auntie' ||
+        e.bossKind === 'principal')
+    ) {
+      g.save();
+      g.strokeStyle = 'rgba(239, 68, 68, 0.58)';
+      g.lineWidth = 10;
+      g.setLineDash([12, 8]);
+      g.beginPath();
+      g.moveTo(e.x, e.y);
+      g.lineTo(e.x + Math.cos(e.telegraphAngle) * 280, e.y + Math.sin(e.telegraphAngle) * 280);
+      g.stroke();
+      g.restore();
+    }
+  }
+
+  // Magnet ring (floor perspective ellipse)
+  g.save();
+  g.strokeStyle = stage.darkTheme ? 'rgba(125, 211, 252, 0.14)' : 'rgba(37, 99, 235, 0.08)';
+  g.lineWidth = 1.5;
+  g.setLineDash([6, 10]);
+  g.beginPath();
+  g.arc(player.x, player.y, state.magnetRadius, 0, Math.PI * 2);
+  g.stroke();
+  g.restore();
+
+  // Floor pickups (xp, coin, heal, magnet) with soft shadows
   for (const pk of state.pickups) {
+    if (pk.kind === 'chest') continue; // chests render in Y-sorted 3D layer!
     if (pk.x < camX - 30 || pk.x > camX + worldViewW + 30 || pk.y < camY - 30 || pk.y > camY + worldViewH + 30) continue;
     const bob = Math.sin(state.time * 5 + pk.bobPhase) * 2.5;
     g.save();
+    g.fillStyle = 'rgba(15, 23, 42, 0.18)';
+    g.beginPath();
+    g.ellipse(pk.x + 1, pk.y + 8, pk.kind === 'heal' || pk.kind === 'magnet' ? 9 : 6, 2.8, 0, 0, Math.PI * 2);
+    g.fill();
     if (pk.kind === 'xp') {
-      const size = pk.value >= 25 ? 8 : 6;
+      const size = pk.value >= 25 ? 8.5 : 6.5;
       g.fillStyle = pk.value >= 25 ? '#a855f7' : '#3b82f6';
       g.strokeStyle = '#fff';
       g.lineWidth = 1.6;
@@ -928,24 +1445,258 @@ export function renderGameFrame(
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText('🍗', pk.x, pk.y + bob);
-    } else if (pk.kind === 'chest') {
-      const glow = 1 + Math.sin(state.time * 8) * 0.14;
-      g.translate(pk.x, pk.y + bob);
-      g.scale(glow, glow);
-      g.fillStyle = 'rgba(250, 204, 21, 0.35)';
-      g.beginPath();
-      g.arc(0, 0, 24, 0, Math.PI * 2);
-      g.fill();
-      g.font = '28px system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText('🎁', 0, 1);
     } else {
       g.font = '20px system-ui, sans-serif';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText('🧲', pk.x, pk.y + bob);
     }
+    g.restore();
+  }
+
+  // Dash & Fever afterimages
+  for (const dg of state.dashGhosts) {
+    const a = Math.max(0, dg.life / dg.maxLife) * 0.48;
+    g.save();
+    g.globalAlpha = a;
+    drawStickmanFigure(
+      g,
+      dg.x,
+      dg.y,
+      1.05,
+      dg.color ?? '#38bdf8',
+      3.1,
+      dg.animPhase,
+      true,
+      stage.bgColor,
+      { facing: dg.facing, skipShadow: true }
+    );
+    g.restore();
+  }
+
+  // === True 2.5D Y-Sorted Depth Layer ===
+  type DepthItem = { sortY: number; draw: () => void };
+  const depthItems: DepthItem[] = [];
+
+  for (const ob of state.obstacles) {
+    if (!ob.solid) continue;
+    if (ob.x + ob.w < camX - 60 || ob.x > camX + worldViewW + 60 || ob.y + ob.h < camY - 60 || ob.y > camY + worldViewH + 80) continue;
+    depthItems.push({
+      sortY: ob.y + ob.h,
+      draw: () => drawSingleObstacle25D(g, ob, state.time),
+    });
+  }
+
+  for (const pk of state.pickups) {
+    if (pk.kind !== 'chest') continue;
+    if (pk.x < camX - 40 || pk.x > camX + worldViewW + 40 || pk.y < camY - 40 || pk.y > camY + worldViewH + 40) continue;
+    depthItems.push({
+      sortY: pk.y + 12,
+      draw: () => drawChest3D(g, pk, state.time),
+    });
+  }
+
+  if (state.campusEvent?.kind === 'lunchCart' && state.campusEvent.lunchCart) {
+    const ct = state.campusEvent.lunchCart;
+    depthItems.push({
+      sortY: ct.y + 24,
+      draw: () => {
+        g.save();
+        g.fillStyle = 'rgba(15, 23, 42, 0.25)';
+        g.beginPath();
+        g.ellipse(ct.x + 6, ct.y + 22, 34, 10, 0, 0, Math.PI * 2);
+        g.fill();
+        g.translate(ct.x, ct.y);
+        // 3D cart sides
+        g.fillStyle = ct.hitFlash > 0 ? '#fde047' : '#d97706';
+        g.strokeStyle = '#78350f';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.roundRect(-34, -12, 68, 30, 8);
+        g.fill();
+        g.stroke();
+        // Elevated tray top
+        g.fillStyle = ct.hitFlash > 0 ? '#fef08a' : '#facc15';
+        g.beginPath();
+        g.roundRect(-34, -28, 68, 22, 8);
+        g.fill();
+        g.stroke();
+        g.font = '26px system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('🍱', 0, -17);
+        // Wheels
+        g.fillStyle = '#0f172a';
+        g.beginPath();
+        g.arc(-20, 20, 6, 0, Math.PI * 2);
+        g.arc(20, 20, 6, 0, Math.PI * 2);
+        g.fill();
+        // HP bar
+        g.fillStyle = 'rgba(0,0,0,0.45)';
+        g.fillRect(-30, -40, 60, 6);
+        g.fillStyle = '#22c55e';
+        g.fillRect(-30, -40, 60 * Math.max(0, ct.hp / ct.maxHp), 6);
+        g.restore();
+      },
+    });
+  }
+
+  for (const e of state.enemies) {
+    if (e.x < camX - 100 || e.x > camX + worldViewW + 100 || e.y < camY - 100 || e.y > camY + worldViewH + 100) continue;
+    const scale = e.isBoss ? e.radius / 15 : e.radius / 14;
+    depthItems.push({
+      sortY: e.y + 18 * scale,
+      draw: () => {
+        drawStickmanFigure(
+          g,
+          e.x,
+          e.y,
+          scale,
+          e.color,
+          e.lineWidth / Math.max(0.8, scale * 0.7),
+          e.animPhase,
+          true,
+          stage.bgColor,
+          {
+            facing: e.facing,
+            bossKind: e.isBoss ? e.bossKind : undefined,
+            flash: e.hitFlash > 0 || (e.fuseTimer > 0 && Math.floor(state.time * 16) % 2 === 0),
+            slowed: e.slowTimer > 0,
+            isShooter: e.kind === 'shooter',
+            isBomber: e.kind === 'bomber',
+            hopZ: e.hopZ,
+            squash: e.squash,
+          }
+        );
+
+        if (e.hp < e.maxHp && !e.isBoss) {
+          const bw = Math.max(24, e.radius * 1.8);
+          const bh = 4;
+          const by = e.y - e.radius - 18 - e.hopZ;
+          g.fillStyle = stage.darkTheme ? 'rgba(255,255,255,0.28)' : 'rgba(15, 23, 42, 0.32)';
+          g.fillRect(e.x - bw / 2, by, bw, bh);
+          g.fillStyle = '#ef4444';
+          g.fillRect(e.x - bw / 2, by, bw * Math.max(0, e.hp / e.maxHp), bh);
+        }
+
+        if (e.stunTimer > 0) {
+          g.save();
+          const sy = e.y - e.radius - (e.isBoss ? 38 : 26) - e.hopZ;
+          for (let k = 0; k < 3; k++) {
+            const a = state.time * 7 + (k * Math.PI * 2) / 3;
+            const sx = e.x + Math.cos(a) * (e.isBoss ? 28 : 16);
+            const oy = sy + Math.sin(a) * 6;
+            g.font = e.isBoss ? '18px system-ui, sans-serif' : '12px system-ui, sans-serif';
+            g.textAlign = 'center';
+            g.textBaseline = 'middle';
+            g.fillText('⭐', sx, oy);
+          }
+          g.restore();
+        }
+      },
+    });
+  }
+
+  // Player in depth sort (lifts above desks when vaulting!)
+  depthItems.push({
+    sortY: player.y + (state.vaultingDesk ? 48 : 20),
+    draw: () => {
+      const moving = Math.hypot(player.vx, player.vy) > 10;
+      const blink = player.invulnTimer > 0 && player.dashTimer <= 0 && Math.floor(state.time * 18) % 2 === 0;
+      const isDashing = player.dashTimer > 0;
+      const swingDur = state.meleeSwingKind === 'chalkhammer' ? 0.28 : 0.24;
+      const swingProg = state.meleeSwingTimer > 0 ? 1 - Math.max(0, state.meleeSwingTimer / swingDur) : undefined;
+
+      g.save();
+      if (state.vaultingDesk) {
+        g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        g.beginPath();
+        g.ellipse(player.x, player.y + 24, 16, 6, 0, 0, Math.PI * 2);
+        g.fill();
+        g.translate(player.x, player.y - 12);
+        g.scale(1.18, 1.18);
+        g.rotate(player.facing * 0.36);
+        g.translate(-player.x, -player.y);
+      } else if (isDashing) {
+        g.translate(player.x, player.y);
+        g.rotate(player.facing * 0.34);
+        g.translate(-player.x, -player.y);
+      }
+      if (state.feverActive) {
+        g.save();
+        g.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+        g.lineWidth = 4;
+        g.beginPath();
+        g.arc(player.x, player.y, 26 + Math.sin(state.time * 16) * 4, 0, Math.PI * 2);
+        g.stroke();
+        g.restore();
+      }
+      drawStickmanFigure(
+        g,
+        player.x,
+        player.y,
+        1.05,
+        isDashing ? '#0284c7' : state.feverActive ? '#f59e0b' : blink ? '#ef4444' : stage.heroColor,
+        3.1,
+        player.animPhase,
+        moving,
+        stage.bgColor,
+        {
+          headband: true,
+          facing: player.facing,
+          hatId: state.hatId,
+          characterId: state.characterId,
+          isNapping: state.isNapping,
+          flash: player.hurtFlash > 0,
+          swingKind: state.meleeSwingKind,
+          swingAngle: state.meleeSwingAngle,
+          swingProgress: swingProg,
+          skipShadow: state.vaultingDesk,
+        }
+      );
+      g.restore();
+
+      if (!state.isMenu) {
+        const bw = 42;
+        const bh = 5;
+        const by = player.y + 28;
+        const ratio = Math.max(0, Math.min(1, player.hp / player.maxHp));
+        g.fillStyle = stage.darkTheme ? 'rgba(255,255,255,0.28)' : 'rgba(15, 23, 42, 0.42)';
+        g.fillRect(player.x - bw / 2, by, bw, bh);
+        g.fillStyle = ratio > 0.5 ? '#22c55e' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
+        g.fillRect(player.x - bw / 2, by, bw * ratio, bh);
+      }
+    },
+  });
+
+  depthItems.sort((a, b) => a.sortY - b.sortY);
+  for (const item of depthItems) item.draw();
+
+  // Flying kicked trashcans (bowling props)
+  for (const fp of state.flyingProps) {
+    g.save();
+    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    g.beginPath();
+    g.ellipse(fp.x + 4, fp.y + 12, fp.radius * 0.9, 6, 0, 0, Math.PI * 2);
+    g.fill();
+    g.translate(fp.x, fp.y - 6);
+    g.rotate(fp.angle);
+    g.fillStyle = '#64748b';
+    g.strokeStyle = '#0f172a';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(0, 0, fp.radius, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.strokeStyle = '#f8fafc';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(0, 0, fp.radius - 6, 0, Math.PI * 1.4);
+    g.stroke();
+    g.font = '18px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('🗑️', 0, 1);
     g.restore();
   }
 
@@ -970,172 +1721,7 @@ export function renderGameFrame(
     g.restore();
   }
 
-  // Enemies & Bosses
-  for (const e of state.enemies) {
-    if (e.x < camX - 100 || e.x > camX + worldViewW + 100 || e.y < camY - 100 || e.y > camY + worldViewH + 100) continue;
-
-    if (
-      e.isBoss &&
-      e.telegraphTimer > 0 &&
-      (e.bossKind === 'bully' ||
-        e.bossKind === 'homeroom' ||
-        e.bossKind === 'auntie' ||
-        e.bossKind === 'principal')
-    ) {
-      g.save();
-      g.strokeStyle = 'rgba(239, 68, 68, 0.58)';
-      g.lineWidth = 10;
-      g.setLineDash([12, 8]);
-      g.beginPath();
-      g.moveTo(e.x, e.y);
-      g.lineTo(e.x + Math.cos(e.telegraphAngle) * 280, e.y + Math.sin(e.telegraphAngle) * 280);
-      g.stroke();
-      g.restore();
-    }
-
-    const scale = e.isBoss ? e.radius / 15 : e.radius / 14;
-    drawStickmanFigure(
-      g,
-      e.x,
-      e.y,
-      scale,
-      e.color,
-      e.lineWidth / Math.max(0.8, scale * 0.7),
-      e.animPhase,
-      true,
-      stage.bgColor,
-      {
-        facing: e.facing,
-        bossKind: e.isBoss ? e.bossKind : undefined,
-        flash: e.hitFlash > 0 || (e.fuseTimer > 0 && Math.floor(state.time * 16) % 2 === 0),
-        slowed: e.slowTimer > 0,
-        isShooter: e.kind === 'shooter',
-        isBomber: e.kind === 'bomber',
-      }
-    );
-
-    if (e.hp < e.maxHp && !e.isBoss) {
-      const bw = Math.max(24, e.radius * 1.8);
-      const bh = 4;
-      const by = e.y - e.radius - 18;
-      g.fillStyle = stage.darkTheme ? 'rgba(255,255,255,0.28)' : 'rgba(15, 23, 42, 0.32)';
-      g.fillRect(e.x - bw / 2, by, bw, bh);
-      g.fillStyle = '#ef4444';
-      g.fillRect(e.x - bw / 2, by, bw * Math.max(0, e.hp / e.maxHp), bh);
-    }
-
-    // Orbiting stun stars when Boss crashes into a desk!
-    if (e.stunTimer > 0) {
-      g.save();
-      const sy = e.y - e.radius - (e.isBoss ? 38 : 26);
-      for (let k = 0; k < 3; k++) {
-        const a = state.time * 7 + (k * Math.PI * 2) / 3;
-        const sx = e.x + Math.cos(a) * (e.isBoss ? 28 : 16);
-        const oy = sy + Math.sin(a) * 6;
-        g.font = e.isBoss ? '18px system-ui, sans-serif' : '12px system-ui, sans-serif';
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        g.fillText('⭐', sx, oy);
-      }
-      g.restore();
-    }
-  }
-
-  // Magnet ring
-  g.save();
-  g.strokeStyle = stage.darkTheme ? 'rgba(125, 211, 252, 0.14)' : 'rgba(37, 99, 235, 0.08)';
-  g.lineWidth = 1.5;
-  g.setLineDash([6, 10]);
-  g.beginPath();
-  g.arc(player.x, player.y, state.magnetRadius, 0, Math.PI * 2);
-  g.stroke();
-  g.restore();
-
-  // Dash slide afterimages
-  for (const dg of state.dashGhosts) {
-    const a = Math.max(0, dg.life / dg.maxLife) * 0.48;
-    g.save();
-    g.globalAlpha = a;
-    drawStickmanFigure(
-      g,
-      dg.x,
-      dg.y,
-      1.05,
-      dg.color ?? '#38bdf8',
-      3.1,
-      dg.animPhase,
-      true,
-      stage.bgColor,
-      {
-        facing: dg.facing,
-      }
-    );
-    g.restore();
-  }
-
-  // Player Stickman
-  const moving = Math.hypot(player.vx, player.vy) > 10;
-  const blink = player.invulnTimer > 0 && player.dashTimer <= 0 && Math.floor(state.time * 18) % 2 === 0;
-  const isDashing = player.dashTimer > 0;
-  g.save();
-  if (state.vaultingDesk) {
-    // Vaulting leap shadow & lift scale
-    g.fillStyle = 'rgba(15, 23, 42, 0.2)';
-    g.beginPath();
-    g.ellipse(player.x, player.y + 24, 16, 6, 0, 0, Math.PI * 2);
-    g.fill();
-    g.translate(player.x, player.y - 10);
-    g.scale(1.18, 1.18);
-    g.rotate(player.facing * 0.36);
-    g.translate(-player.x, -player.y);
-  } else if (isDashing) {
-    g.translate(player.x, player.y);
-    g.rotate(player.facing * 0.34);
-    g.translate(-player.x, -player.y);
-  }
-  if (state.feverActive) {
-    g.save();
-    g.strokeStyle = 'rgba(250, 204, 21, 0.72)';
-    g.lineWidth = 4;
-    g.beginPath();
-    g.arc(player.x, player.y, 26 + Math.sin(state.time * 16) * 4, 0, Math.PI * 2);
-    g.stroke();
-    g.restore();
-  }
-  drawStickmanFigure(
-    g,
-    player.x,
-    player.y,
-    1.05,
-    isDashing ? '#0284c7' : state.feverActive ? '#f59e0b' : blink ? '#ef4444' : stage.heroColor,
-    3.1,
-    player.animPhase,
-    moving,
-    stage.bgColor,
-    {
-      headband: true,
-      facing: player.facing,
-      hatId: state.hatId,
-      characterId: state.characterId,
-      isNapping: state.isNapping,
-      flash: player.hurtFlash > 0,
-    }
-  );
-  g.restore();
-
-  // Under-foot HP bar
-  if (!state.isMenu) {
-    const bw = 42;
-    const bh = 5;
-    const by = player.y + 28;
-    const ratio = Math.max(0, Math.min(1, player.hp / player.maxHp));
-    g.fillStyle = stage.darkTheme ? 'rgba(255,255,255,0.28)' : 'rgba(15, 23, 42, 0.42)';
-    g.fillRect(player.x - bw / 2, by, bw, bh);
-    g.fillStyle = ratio > 0.5 ? '#22c55e' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
-    g.fillRect(player.x - bw / 2, by, bw * ratio, bh);
-  }
-
-  // Orbiting erasers
+  // 3D Orbiting Erasers with curved motion trail arcs
   const eraserSlot = state.weapons.find((w) => w.id === 'eraser');
   if (eraserSlot && eraserSlot.activeTimer > 0) {
     const s = eraserSlot.evolved
@@ -1144,22 +1730,78 @@ export function renderGameFrame(
     const orbR = s.radius * (state.characterId === 'artist' ? 1.25 : 1);
     for (let i = 0; i < s.count; i++) {
       const a = eraserSlot.orbitAngle + (i * Math.PI * 2) / s.count;
+      // Motion trail arc
+      g.save();
+      g.strokeStyle = eraserSlot.evolved ? 'rgba(56, 189, 248, 0.48)' : 'rgba(59, 130, 246, 0.3)';
+      g.lineWidth = eraserSlot.evolved ? 12 : 8;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.arc(player.x, player.y, orbR, a - 0.55, a - 0.05);
+      g.stroke();
+      g.restore();
+
       const ex = player.x + Math.cos(a) * orbR;
       const ey = player.y + Math.sin(a) * orbR;
       g.save();
-      g.translate(ex, ey);
+      g.fillStyle = 'rgba(15, 23, 42, 0.2)';
+      g.beginPath();
+      g.ellipse(ex + 2, ey + 10, 12, 4, 0, 0, Math.PI * 2);
+      g.fill();
+      g.translate(ex, ey - 4);
       g.rotate(a + Math.PI / 2);
+      // 3D bottom thickness
+      g.fillStyle = eraserSlot.evolved ? '#0369a1' : '#1d4ed8';
+      g.beginPath();
+      g.roundRect(-13, -4, 26, 16, 3);
+      g.fill();
+      // Top surface
       g.fillStyle = eraserSlot.evolved ? '#e0f2fe' : '#3b82f6';
       g.strokeStyle = eraserSlot.evolved ? '#0284c7' : stage.darkTheme ? '#fff' : '#1e293b';
-      g.lineWidth = eraserSlot.evolved ? 2.6 : 2;
+      g.lineWidth = 2;
       g.beginPath();
-      g.roundRect(-13, -8, 26, 16, 3);
+      g.roundRect(-13, -9, 26, 15, 3);
       g.fill();
       g.stroke();
       g.fillStyle = '#fff';
-      g.fillRect(-13, -8, 9, 16);
+      g.fillRect(-13, -9, 9, 15);
       g.restore();
     }
+  }
+
+  // Descending 3D Giant Eraser Mallet for chalkhammer slams
+  for (const sl of state.slamEffects) {
+    const t = 1 - Math.max(0, sl.life / sl.maxLife);
+    if (t > 0.6) continue;
+    const dropZ = Math.max(0, (1 - Math.min(1, t / 0.18)) * 75);
+    const bounce = t > 0.18 ? Math.sin(((t - 0.18) / 0.42) * Math.PI) * 14 : 0;
+    const alpha = t < 0.4 ? 1 : Math.max(0, 1 - (t - 0.4) / 0.2);
+    g.save();
+    g.globalAlpha = alpha;
+    g.translate(sl.x, sl.y - dropZ - bounce);
+    g.rotate((sl.angle >= 0 && sl.angle <= Math.PI ? 0.12 : -0.12) * (1 - t));
+    // Mallet handle
+    g.strokeStyle = '#78350f';
+    g.lineWidth = 7;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(0, -16);
+    g.lineTo(0, -56);
+    g.stroke();
+    // 3D Giant Eraser Block
+    g.fillStyle = sl.evolved ? '#b45309' : '#ca8a04';
+    g.beginPath();
+    g.roundRect(-24, -10, 48, 22, 5);
+    g.fill();
+    g.fillStyle = sl.evolved ? '#fef08a' : '#facc15';
+    g.strokeStyle = '#1e293b';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.roundRect(-24, -22, 48, 22, 5);
+    g.fill();
+    g.stroke();
+    g.fillStyle = sl.evolved ? '#0284c7' : '#2563eb';
+    g.fillRect(-24, -22, 16, 22);
+    g.restore();
   }
 
   // Protractor expanding waves
@@ -1181,32 +1823,66 @@ export function renderGameFrame(
     g.restore();
   }
 
-  // Scissor slash arcs
+  // Anime Tapered Crescent Melee Slashes
   for (const sl of state.slashEffects) {
-    const alpha = Math.max(0, sl.life / sl.maxLife);
+    const t = 1 - Math.max(0, sl.life / sl.maxLife);
+    const alpha = Math.max(0, 1 - t * t);
+    const dir = sl.dir ?? 1;
+    const sweepStart = sl.angle - (sl.arc / 2) * dir;
+    const sweepEnd = sl.angle + (sl.arc / 2) * dir;
+    const outerR = sl.radius * (0.88 + t * 0.16);
+    const innerR = outerR * (0.42 + t * 0.44);
+    const ccw = dir < 0;
+
     g.save();
     g.translate(sl.x, sl.y);
+    // Crescent blade smear body
     g.fillStyle = sl.evolved
-      ? `rgba(250, 204, 21, ${alpha * 0.36})`
-      : `rgba(244, 63, 94, ${alpha * 0.34})`;
-    g.strokeStyle = sl.evolved
-      ? `rgba(245, 158, 11, ${alpha})`
-      : `rgba(225, 29, 72, ${alpha})`;
-    g.lineWidth = sl.evolved ? 5 : 4;
+      ? `rgba(250, 204, 21, ${alpha * 0.78})`
+      : `rgba(244, 63, 94, ${alpha * 0.72})`;
     g.beginPath();
-    g.moveTo(0, 0);
-    g.arc(0, 0, sl.radius, sl.angle - sl.arc / 2, sl.angle + sl.arc / 2);
+    g.arc(0, 0, outerR, sweepStart, sweepEnd, ccw);
+    g.arc(0, 0, innerR, sweepEnd, sweepStart, !ccw);
     g.closePath();
     g.fill();
+
+    // Hot white razor leading edge
+    g.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+    g.lineWidth = sl.evolved ? 6 * alpha + 2 : 4.5 * alpha + 1.5;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(0, 0, outerR - 1, sweepStart, sweepEnd, ccw);
     g.stroke();
+
+    // Trailing glint spark at blade tip
+    const tipX = Math.cos(sweepEnd) * outerR;
+    const tipY = Math.sin(sweepEnd) * outerR;
+    g.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+    g.beginPath();
+    g.arc(tipX, tipY, sl.evolved ? 9 * alpha : 6 * alpha, 0, Math.PI * 2);
+    g.fill();
     g.restore();
   }
 
-  // Player projectiles
+  // Player projectiles with 2.5D hover/parabolic shadows
   for (const p of state.projectiles) {
     if (p.x < camX - 40 || p.x > camX + worldViewW + 40 || p.y < camY - 40 || p.y > camY + worldViewH + 40) continue;
+    let z = 12;
+    if (p.kind === 'inkbomb') {
+      const prog = 1 - Math.max(0, p.life / p.maxLife);
+      z = Math.sin(prog * Math.PI) * 68;
+    }
+
+    // Soft ground shadow beneath airborne projectile
     g.save();
-    g.translate(p.x, p.y);
+    g.fillStyle = 'rgba(15, 23, 42, 0.2)';
+    g.beginPath();
+    g.ellipse(p.x + 2, p.y + 8, p.kind === 'ruler' ? 14 : 6, 3, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+
+    g.save();
+    g.translate(p.x, p.y - z);
     g.rotate(p.angle);
     if (p.kind === 'pencil') {
       g.fillStyle = p.evolved ? '#38bdf8' : '#facc15';
@@ -1318,6 +1994,50 @@ export function renderGameFrame(
     g.restore();
   }
 
+  // Hit-Feel Impact Sparks, Crosses & Rings
+  for (const im of state.impacts) {
+    const t = 1 - Math.max(0, im.life / im.maxLife);
+    const alpha = Math.max(0, 1 - t);
+    g.save();
+    g.translate(im.x, im.y);
+    g.globalAlpha = alpha;
+    if (im.kind === 'cross') {
+      g.rotate(im.angle);
+      const len = im.radius * (0.7 + t * 0.7);
+      g.strokeStyle = im.color;
+      g.lineWidth = 4.5 * alpha + 1.2;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(-len, 0);
+      g.lineTo(len, 0);
+      g.moveTo(0, -len * 0.55);
+      g.lineTo(0, len * 0.55);
+      g.stroke();
+    } else if (im.kind === 'spark') {
+      g.rotate(im.angle);
+      const len = im.radius * (0.6 + t * 0.9);
+      const inner = len * 0.22;
+      g.fillStyle = im.color;
+      g.beginPath();
+      for (let k = 0; k < 8; k++) {
+        const r = k % 2 === 0 ? len : inner;
+        const a = (k * Math.PI) / 4;
+        if (k === 0) g.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      g.closePath();
+      g.fill();
+    } else {
+      g.scale(1, 0.72);
+      g.strokeStyle = im.color;
+      g.lineWidth = 5 * alpha + 1;
+      g.beginPath();
+      g.arc(0, 0, im.radius * (0.25 + t * 0.85), 0, Math.PI * 2);
+      g.stroke();
+    }
+    g.restore();
+  }
+
   // Particles
   for (const pt of state.particles) {
     const alpha = Math.max(0, pt.life / pt.maxLife);
@@ -1330,24 +2050,42 @@ export function renderGameFrame(
     g.restore();
   }
 
-  // Floating Damage / Coin / Heal Text
+  // Floating Damage / Coin / Heal Text (bouncy pop-in for heavy melee crits!)
   for (const ft of state.floatingTexts) {
+    const prog = 1 - Math.max(0, ft.life / ft.maxLife);
     const alpha = Math.max(0, ft.life / ft.maxLife);
+    const pop = ft.crit && prog < 0.22 ? 1.48 - (prog / 0.22) * 0.48 : 1;
     g.save();
     g.globalAlpha = alpha;
+    g.translate(ft.x, ft.y);
+    g.scale(pop, pop);
     g.font = `900 ${ft.size}px "Microsoft JhengHei", system-ui, sans-serif`;
     g.textAlign = 'center';
     g.strokeStyle = stage.darkTheme ? '#0f172a' : '#fff';
-    g.lineWidth = 3;
-    g.strokeText(ft.text, ft.x, ft.y);
+    g.lineWidth = ft.crit ? 4.2 : 3;
+    g.strokeText(ft.text, 0, 0);
     g.fillStyle = ft.color;
-    g.fillText(ft.text, ft.x, ft.y);
+    g.fillText(ft.text, 0, 0);
     g.restore();
   }
 
   g.restore();
 
+  // Subtle screen-space 2.5D lighting vignette (warm top-left, cool soft edge shade)
   if (!state.isMenu) {
+    const vig = g.createRadialGradient(
+      viewW * 0.35,
+      viewH * 0.32,
+      Math.min(viewW, viewH) * 0.28,
+      viewW * 0.5,
+      viewH * 0.5,
+      Math.max(viewW, viewH) * 0.72
+    );
+    vig.addColorStop(0, 'rgba(255, 251, 235, 0.04)');
+    vig.addColorStop(1, stage.darkTheme ? 'rgba(0, 0, 0, 0.28)' : 'rgba(15, 23, 42, 0.08)');
+    g.fillStyle = vig;
+    g.fillRect(0, 0, viewW, viewH);
+
     drawOffscreenBossArrow(g, viewW, viewH, camX, camY, zoom, state.enemies, state.time);
     drawMinimap(g, viewW, viewH, state);
     if (state.joystick.fixedMode || state.joystick.active) {
@@ -1492,226 +2230,6 @@ function drawMinimap(
   g.restore();
 }
 
-function drawObstacles(
-  g: CanvasRenderingContext2D,
-  obstacles: MapObstacle[],
-  camX: number,
-  camY: number,
-  viewW: number,
-  viewH: number,
-  time: number
-): void {
-  for (const d of obstacles) {
-    if (d.x + d.w < camX - 40 || d.x > camX + viewW + 40 || d.y + d.h < camY - 40 || d.y > camY + viewH + 40) {
-      continue;
-    }
-
-    g.save();
-    if (d.kind === 'springpad') {
-      const ready = d.cooldown <= 0;
-      const bounce = ready ? Math.sin(time * 7 + d.id) * 2 : 0;
-      g.fillStyle = ready ? '#facc15' : '#94a3b8';
-      g.strokeStyle = ready ? '#1e40af' : '#475569';
-      g.lineWidth = 3;
-      g.beginPath();
-      g.roundRect(d.x, d.y + bounce, d.w, d.h, 10);
-      g.fill();
-      g.stroke();
-
-      // Blue chalkboard eraser sleeve
-      g.fillStyle = ready ? '#2563eb' : '#64748b';
-      g.fillRect(d.x + 4, d.y + bounce + d.h * 0.56, d.w - 8, d.h * 0.36);
-      g.fillStyle = '#fff';
-      g.font = '900 13px system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(ready ? '▲ 彈跳 ▲' : '充能中', d.x + d.w / 2, d.y + bounce + d.h * 0.36);
-      g.restore();
-      continue;
-    }
-
-    // Drop shadow for solid props
-    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
-    g.beginPath();
-    g.roundRect(d.x + 4, d.y + 7, d.w, d.h, 6);
-    g.fill();
-
-    if (d.kind === 'desk') {
-      const palette =
-        d.style === 'chalk'
-          ? { top: '#5c4b3b', edge: '#cbd5e1', grain: 'rgba(255,255,255,0.12)', chair: '#475569' }
-          : d.style === 'drafting'
-            ? { top: '#1e3a5f', edge: '#7dd3fc', grain: 'rgba(186,230,253,0.18)', chair: '#334155' }
-            : d.style === 'exam'
-              ? { top: '#e7d5b5', edge: '#78350f', grain: 'rgba(120,53,15,0.12)', chair: '#64748b' }
-              : { top: '#d6a46c', edge: '#713f12', grain: 'rgba(113,63,18,0.16)', chair: '#64748b' };
-
-      const cw = Math.round(d.w * 0.44);
-      const cx = d.x + (d.w - cw) / 2;
-      g.fillStyle = palette.chair;
-      g.strokeStyle = palette.edge;
-      g.lineWidth = 2;
-      g.beginPath();
-      g.roundRect(cx, d.y + d.h - 4, cw, 16, 4);
-      g.fill();
-      g.stroke();
-
-      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : palette.top;
-      g.strokeStyle = d.fragile ? '#f59e0b' : palette.edge;
-      g.lineWidth = d.fragile ? 3 : 2.6;
-      g.beginPath();
-      g.roundRect(d.x, d.y, d.w, d.h, 6);
-      g.fill();
-      g.stroke();
-
-      g.fillStyle = d.style === 'drafting' ? 'rgba(224,242,254,0.85)' : 'rgba(255,255,255,0.78)';
-      g.fillRect(d.x + 14, d.y + 10, 26, 30);
-
-      if (d.style === 'exam' && d.seatNo !== undefined) {
-        g.fillStyle = '#991b1b';
-        g.font = '900 12px system-ui, sans-serif';
-        g.textAlign = 'right';
-        g.textBaseline = 'middle';
-        g.fillText(`#${String(d.seatNo).padStart(2, '0')}`, d.x + d.w - 10, d.y + d.h / 2);
-      }
-      if (d.fragile) {
-        const shine = 0.55 + 0.45 * Math.sin(time * 5 + d.id);
-        g.fillStyle = `rgba(250, 204, 21, ${shine})`;
-        g.fillRect(d.x + d.w / 2 - 14, d.y + d.h - 6, 28, 5);
-      }
-    } else if (d.kind === 'bookshelf') {
-      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#78350f';
-      g.strokeStyle = '#451a03';
-      g.lineWidth = 3;
-      g.beginPath();
-      g.roundRect(d.x, d.y, d.w, d.h, 5);
-      g.fill();
-      g.stroke();
-      const colors = ['#ef4444', '#3b82f6', '#22c55e', '#facc15', '#a855f7', '#fb923c', '#06b6d4'];
-      for (let i = 0; i < 8; i++) {
-        g.fillStyle = colors[(i + d.id) % colors.length];
-        g.fillRect(d.x + 8 + i * 12.5, d.y + 7, 10, d.h - 14);
-      }
-    } else if (d.kind === 'watercooler') {
-      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#f1f5f9';
-      g.strokeStyle = '#0284c7';
-      g.lineWidth = 2.8;
-      g.beginPath();
-      g.roundRect(d.x, d.y, d.w, d.h, 8);
-      g.fill();
-      g.stroke();
-      const cx = d.x + d.w / 2;
-      const cy = d.y + d.h / 2;
-      g.fillStyle = '#38bdf8';
-      g.beginPath();
-      g.arc(cx, cy, 15, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = 'rgba(255,255,255,0.75)';
-      g.beginPath();
-      g.arc(cx - 5, cy - 5 + Math.sin(time * 4 + d.id) * 1.5, 4, 0, Math.PI * 2);
-      g.fill();
-    } else if (d.kind === 'trashcan') {
-      const cx = d.x + d.w / 2;
-      const cy = d.y + d.h / 2;
-      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#64748b';
-      g.strokeStyle = '#1e293b';
-      g.lineWidth = 3;
-      g.beginPath();
-      g.arc(cx, cy, d.w * 0.46, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      g.fillStyle = '#e2e8f0';
-      g.beginPath();
-      g.arc(cx - 6, cy - 4, 6, 0, Math.PI * 2);
-      g.arc(cx + 6, cy + 3, 5.5, 0, Math.PI * 2);
-      g.fill();
-      g.font = '12px system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.fillText('💨踢', cx, d.y - 4);
-    } else if (d.kind === 'vending') {
-      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#ec4899';
-      g.strokeStyle = '#831843';
-      g.lineWidth = 3;
-      g.beginPath();
-      g.roundRect(d.x, d.y, d.w, d.h, 8);
-      g.fill();
-      g.stroke();
-      g.fillStyle = '#fdf2f8';
-      g.fillRect(d.x + 8, d.y + 8, d.w - 16, d.h * 0.5);
-      g.font = '18px system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText('🥤', d.x + d.w / 2, d.y + d.h * 0.34);
-    } else if (d.kind === 'alcohollamp') {
-      const cx = d.x + d.w / 2;
-      const cy = d.y + d.h / 2;
-      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#fff7ed';
-      g.strokeStyle = '#ea580c';
-      g.lineWidth = 2.8;
-      g.beginPath();
-      g.arc(cx, cy, d.w * 0.44, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      g.font = '20px system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText('🔥', cx, cy);
-    } else if (d.kind === 'beaker') {
-      const cx = d.x + d.w / 2;
-      const cy = d.y + d.h / 2;
-      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#ecfeff';
-      g.strokeStyle = '#0d9488';
-      g.lineWidth = 2.8;
-      g.beginPath();
-      g.arc(cx, cy, d.w * 0.44, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      g.font = '20px system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText('🧪', cx, cy);
-    } else {
-      // dustcan (explosive chalk dust barrel)
-      const cx = d.x + d.w / 2;
-      const cy = d.y + d.h / 2;
-      const pulse = 0.65 + 0.35 * Math.sin(time * 6 + d.id);
-      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#dc2626';
-      g.strokeStyle = `rgba(254, 240, 138, ${pulse})`;
-      g.lineWidth = 3.2;
-      g.beginPath();
-      g.arc(cx, cy, d.w * 0.46, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      g.fillStyle = '#fef08a';
-      g.font = '900 18px system-ui, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText('!', cx, cy + 1);
-    }
-
-    // Cracks when damaged
-    if (d.fragile || 1 - d.hp / d.maxHp > 0.28) {
-      g.strokeStyle = 'rgba(15, 23, 42, 0.52)';
-      g.lineWidth = 1.8;
-      g.beginPath();
-      g.moveTo(d.x + d.w * 0.58, d.y + 5);
-      g.lineTo(d.x + d.w * 0.45, d.y + d.h * 0.5);
-      g.lineTo(d.x + d.w * 0.62, d.y + d.h * 0.85);
-      g.stroke();
-    }
-
-    if (d.hp < d.maxHp) {
-      const bw = d.w - 10;
-      g.fillStyle = 'rgba(15, 23, 42, 0.45)';
-      g.fillRect(d.x + 5, d.y - 8, bw, 4);
-      g.fillStyle = d.kind === 'dustcan' ? '#ef4444' : d.kind === 'watercooler' ? '#38bdf8' : '#facc15';
-      g.fillRect(d.x + 5, d.y - 8, bw * Math.max(0, d.hp / d.maxHp), 4);
-    }
-
-    g.restore();
-  }
-}
-
 function drawVirtualJoystick(
   g: CanvasRenderingContext2D,
   joy: JoystickState,
@@ -1725,7 +2243,6 @@ function drawVirtualJoystick(
   g.save();
   g.globalAlpha = joy.active ? 0.96 : joy.fixedMode ? 0.72 : 0.85;
 
-  // Outer pad circle
   g.fillStyle = darkTheme ? 'rgba(15, 23, 42, 0.42)' : 'rgba(255, 255, 255, 0.56)';
   g.strokeStyle = darkTheme ? 'rgba(248, 250, 252, 0.72)' : 'rgba(30, 41, 59, 0.55)';
   g.lineWidth = 3;
@@ -1734,7 +2251,6 @@ function drawVirtualJoystick(
   g.fill();
   g.stroke();
 
-  // Subtle cross guide lines
   g.strokeStyle = darkTheme ? 'rgba(248, 250, 252, 0.22)' : 'rgba(30, 41, 59, 0.16)';
   g.lineWidth = 1.5;
   g.beginPath();
@@ -1744,7 +2260,6 @@ function drawVirtualJoystick(
   g.lineTo(joy.originX, joy.originY + r - 14);
   g.stroke();
 
-  // Cardinal direction triangles (Up, Down, Left, Right)
   const arrowDist = r - 11;
   const arrowSize = 6;
   const dirs = [
@@ -1774,7 +2289,6 @@ function drawVirtualJoystick(
     g.restore();
   }
 
-  // Thumb knob
   g.fillStyle = joy.active ? 'rgba(37, 99, 235, 0.9)' : 'rgba(37, 99, 235, 0.65)';
   g.strokeStyle = '#ffffff';
   g.lineWidth = 3;
