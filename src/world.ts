@@ -1,4 +1,11 @@
-import { WORLD_H, WORLD_W, type DeskObstacle, type StageId, type WorldLandmark } from './types';
+import {
+  WORLD_H,
+  WORLD_W,
+  type MapObstacle,
+  type ObstacleKind,
+  type StageId,
+  type WorldLandmark,
+} from './types';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -64,12 +71,50 @@ export function generateWorldLandmarks(stageId: StageId): WorldLandmark[] {
   return items;
 }
 
+function stageStyle(stageId: StageId): MapObstacle['style'] {
+  if (stageId === 'chalkboard') return 'chalk';
+  if (stageId === 'blueprint') return 'drafting';
+  if (stageId === 'exam') return 'exam';
+  return 'wood';
+}
+
+function makeObstacle(
+  id: number,
+  kind: ObstacleKind,
+  x: number,
+  y: number,
+  style: MapObstacle['style'],
+  fragile: boolean,
+  seatNo?: number
+): MapObstacle {
+  if (kind === 'desk') {
+    const w = style === 'drafting' ? 106 : style === 'wood' ? 90 : 88;
+    const h = style === 'drafting' ? 56 : style === 'wood' ? 52 : 50;
+    const maxHp = fragile ? 75 : 250;
+    return { id, kind, x: Math.round(x), y: Math.round(y), w, h, hp: maxHp, maxHp, solid: true, fragile, hitFlash: 0, cooldown: 0, style, seatNo };
+  }
+  if (kind === 'bookshelf') {
+    return { id, kind, x: Math.round(x), y: Math.round(y), w: 116, h: 44, hp: 165, maxHp: 165, solid: true, fragile: false, hitFlash: 0, cooldown: 0, style };
+  }
+  if (kind === 'watercooler') {
+    return { id, kind, x: Math.round(x), y: Math.round(y), w: 46, h: 46, hp: 68, maxHp: 68, solid: true, fragile: true, hitFlash: 0, cooldown: 0, style };
+  }
+  if (kind === 'trashcan') {
+    return { id, kind, x: Math.round(x), y: Math.round(y), w: 46, h: 46, hp: 90, maxHp: 90, solid: true, fragile: false, hitFlash: 0, cooldown: 0, style };
+  }
+  if (kind === 'springpad') {
+    return { id, kind, x: Math.round(x), y: Math.round(y), w: 72, h: 44, hp: 99999, maxHp: 99999, solid: false, fragile: false, hitFlash: 0, cooldown: 0, style };
+  }
+  // dustcan
+  return { id, kind, x: Math.round(x), y: Math.round(y), w: 46, h: 46, hp: 48, maxHp: 48, solid: true, fragile: true, hitFlash: 0, cooldown: 0, style };
+}
+
 function rectsClear(
   x: number,
   y: number,
   w: number,
   h: number,
-  existing: DeskObstacle[],
+  existing: MapObstacle[],
   minGap: number
 ): boolean {
   for (const d of existing) {
@@ -85,55 +130,53 @@ function rectsClear(
   return true;
 }
 
-export function generateStageDesks(stageId: StageId): DeskObstacle[] {
+export function createReplacementObstacle(
+  stageId: StageId,
+  x: number,
+  y: number,
+  id: number
+): MapObstacle {
+  const style = stageStyle(stageId);
+  const r = Math.random();
+  const kind: ObstacleKind =
+    r < 0.34
+      ? 'desk'
+      : r < 0.52
+        ? 'dustcan'
+        : r < 0.68
+          ? 'watercooler'
+          : r < 0.84
+            ? 'trashcan'
+            : 'bookshelf';
+  return makeObstacle(id, kind, x, y, style, kind === 'desk' ? true : kind === 'dustcan' || kind === 'watercooler');
+}
+
+export function generateStageObstacles(stageId: StageId): MapObstacle[] {
   const rng = mulberry32(STAGE_SEED[stageId] + 777);
-  const desks: DeskObstacle[] = [];
+  const style = stageStyle(stageId);
+  const obstacles: MapObstacle[] = [];
   let nextId = 1;
   const cx = WORLD_W / 2;
   const cy = WORLD_H / 2;
 
-  const pushDesk = (
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    style: DeskObstacle['style'],
-    fragileChance: number,
-    minGap: number,
-    seatNo?: number
-  ): boolean => {
-    if (x < 180 || y < 180 || x + w > WORLD_W - 180 || y + h > WORLD_H - 180) return false;
-    if (Math.hypot(x + w / 2 - cx, y + h / 2 - cy) < 285) return false;
-    if (!rectsClear(x, y, w, h, desks, minGap)) return false;
-    const fragile = rng() < fragileChance;
-    const maxHp = fragile ? 75 : 260;
-    desks.push({
-      id: nextId++,
-      x: Math.round(x),
-      y: Math.round(y),
-      w,
-      h,
-      hp: maxHp,
-      maxHp,
-      fragile,
-      hitFlash: 0,
-      style,
-      seatNo,
-    });
+  const tryPush = (kind: ObstacleKind, x: number, y: number, minGap: number, fragile = false, seatNo?: number): boolean => {
+    const tmp = makeObstacle(nextId, kind, x, y, style, fragile, seatNo);
+    if (tmp.x < 170 || tmp.y < 170 || tmp.x + tmp.w > WORLD_W - 170 || tmp.y + tmp.h > WORLD_H - 170) return false;
+    if (Math.hypot(tmp.x + tmp.w / 2 - cx, tmp.y + tmp.h / 2 - cy) < 285) return false;
+    if (!rectsClear(tmp.x, tmp.y, tmp.w, tmp.h, obstacles, minGap)) return false;
+    obstacles.push(tmp);
+    nextId++;
     return true;
   };
 
+  // 1) Base stage-themed desks
   if (stageId === 'notebook') {
-    // ~24 scattered wooden desks with generous corridors
-    let attempts = 0;
-    while (desks.length < 24 && attempts < 220) {
-      attempts++;
-      const x = 220 + rng() * (WORLD_W - 520);
-      const y = 220 + rng() * (WORLD_H - 500);
-      pushDesk(x, y, 90, 52, 'wood', 0.35, 190);
+    let tries = 0;
+    while (obstacles.length < 20 && tries < 240) {
+      tries++;
+      tryPush('desk', 220 + rng() * (WORLD_W - 520), 220 + rng() * (WORLD_H - 500), 150, rng() < 0.38);
     }
   } else if (stageId === 'chalkboard') {
-    // Classroom tidy 2x2 / 3x2 desk clusters with wide aisles
     const clusters = [
       { ox: 640, oy: 660 },
       { ox: 1580, oy: 620 },
@@ -147,33 +190,49 @@ export function generateStageDesks(stageId: StageId): DeskObstacle[] {
     for (const cl of clusters) {
       for (let r = 0; r < 2; r++) {
         for (let c = 0; c < 2; c++) {
-          pushDesk(cl.ox + c * 240, cl.oy + r * 200, 88, 50, 'chalk', 0.3, 120);
+          tryPush('desk', cl.ox + c * 230, cl.oy + r * 195, 115, rng() < 0.32);
         }
       }
     }
   } else if (stageId === 'blueprint') {
-    // Wide architectural drafting tables spaced across blueprint
-    let attempts = 0;
-    while (desks.length < 26 && attempts < 260) {
-      attempts++;
-      const x = 240 + rng() * (WORLD_W - 580);
-      const y = 240 + rng() * (WORLD_H - 520);
-      pushDesk(x, y, 106, 56, 'drafting', 0.3, 190);
+    let tries = 0;
+    while (obstacles.length < 22 && tries < 260) {
+      tries++;
+      tryPush('desk', 240 + rng() * (WORLD_W - 580), 240 + rng() * (WORLD_H - 520), 145, rng() < 0.34);
     }
   } else {
-    // Exam hall staggered checkerboard seating with seat numbers
     let seat = 1;
     for (let row = 0; row < 6; row++) {
       for (let col = 0; col < 6; col++) {
         const stagger = row % 2 === 1 ? 150 : 0;
-        const x = 380 + col * 470 + stagger;
-        const y = 380 + row * 470;
-        if (pushDesk(x, y, 88, 50, 'exam', 0.35, 160, seat)) {
+        if (tryPush('desk', 380 + col * 470 + stagger, 380 + row * 470, 140, rng() < 0.35, seat)) {
           seat++;
         }
       }
     }
   }
 
-  return desks;
+  // 2) Scatter rich interactive props around the map!
+  const targetTotals: Array<{ kind: ObstacleKind; count: number; minGap: number }> = [
+    { kind: 'bookshelf', count: 8, minGap: 120 },
+    { kind: 'watercooler', count: 7, minGap: 115 },
+    { kind: 'trashcan', count: 9, minGap: 115 },
+    { kind: 'springpad', count: 7, minGap: 120 },
+    { kind: 'dustcan', count: 9, minGap: 115 },
+  ];
+
+  for (const spec of targetTotals) {
+    let added = 0;
+    let tries = 0;
+    while (added < spec.count && tries < 240) {
+      tries++;
+      const x = 220 + rng() * (WORLD_W - 540);
+      const y = 220 + rng() * (WORLD_H - 500);
+      if (tryPush(spec.kind, x, y, spec.minGap, spec.kind === 'dustcan' || spec.kind === 'watercooler')) {
+        added++;
+      }
+    }
+  }
+
+  return obstacles;
 }

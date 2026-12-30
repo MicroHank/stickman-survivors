@@ -254,18 +254,57 @@ export interface Enemy {
   stunTimer: number;
 }
 
-export interface DeskObstacle {
+export type ObstacleKind =
+  | 'desk'
+  | 'bookshelf'
+  | 'watercooler'
+  | 'trashcan'
+  | 'springpad'
+  | 'dustcan';
+
+export interface MapObstacle {
   id: number;
+  kind: ObstacleKind;
   x: number;
   y: number;
   w: number;
   h: number;
   hp: number;
   maxHp: number;
+  solid: boolean;
   fragile: boolean;
   hitFlash: number;
+  cooldown: number;
   style: 'wood' | 'chalk' | 'drafting' | 'exam';
   seatNo?: number;
+}
+
+export interface WaterZone {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  healedPlayer: boolean;
+}
+
+export interface FlyingProp {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  life: number;
+  angle: number;
+  hitIds: Set<number>;
+}
+
+export interface PendingBlast {
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  delay: number;
 }
 
 export interface Projectile {

@@ -13,20 +13,22 @@ import {
   type BeamTelegraph,
   type BossKind,
   type DashGhost,
-  type DeskObstacle,
   type Enemy,
   type EnemyBullet,
   type EnemyKind,
   type FloatingText,
+  type FlyingProp,
   type GamePhase,
   type HudSnapshot,
   type InkPuddle,
   type JoystickState,
   type LightningFx,
+  type MapObstacle,
   type MetaUpgradeId,
   type Particle,
   type PassiveId,
   type PassiveSlot,
+  type PendingBlast,
   type Pickup,
   type PlayerState,
   type Projectile,
@@ -36,12 +38,13 @@ import {
   type StageMeta,
   type TapeTrap,
   type UpgradeOption,
+  type WaterZone,
   type WaveFx,
   type WeaponId,
   type WeaponSlot,
   type WorldLandmark,
 } from './types';
-import { generateStageDesks, generateWorldLandmarks } from './world';
+import { createReplacementObstacle, generateStageObstacles, generateWorldLandmarks } from './world';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
@@ -114,7 +117,10 @@ export class SurvivorEngine {
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
   private dashGhosts: DashGhost[] = [];
-  private desks: DeskObstacle[] = [];
+  private obstacles: MapObstacle[] = [];
+  private waterZones: WaterZone[] = [];
+  private flyingProps: FlyingProp[] = [];
+  private pendingBlasts: PendingBlast[] = [];
   private landmarks: WorldLandmark[];
   private levelUpChoices: UpgradeOption[] = [];
   private settlement: RunSettlement | null = null;
@@ -131,7 +137,7 @@ export class SurvivorEngine {
   private dashWasOnCd = false;
   private vaultingDesk = false;
   private vaultMsgCooldown = 0;
-  private deskRespawnTimer = 35;
+  private deskRespawnTimer = 24;
   private nextDeskId = 1000;
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snap: HudSnapshot) => void) {
@@ -141,7 +147,7 @@ export class SurvivorEngine {
     this.g = ctx;
     this.onHudUpdate = onHudUpdate;
     this.landmarks = generateWorldLandmarks(this.stage.id);
-    this.desks = generateStageDesks(this.stage.id);
+    this.obstacles = generateStageObstacles(this.stage.id);
     this.player = this.createInitialPlayer();
 
     this.resize();
@@ -186,7 +192,7 @@ export class SurvivorEngine {
   public previewStage(stageId: StageId): void {
     this.stage = STAGE_MAP[stageId];
     this.landmarks = generateWorldLandmarks(stageId);
-    this.desks = generateStageDesks(stageId);
+    this.obstacles = generateStageObstacles(stageId);
     this.emitHud();
   }
 
@@ -222,8 +228,11 @@ export class SurvivorEngine {
     this.audio.play('click');
     this.stage = STAGE_MAP[stageId];
     this.landmarks = generateWorldLandmarks(stageId);
-    this.desks = generateStageDesks(stageId);
-    this.deskRespawnTimer = 35;
+    this.obstacles = generateStageObstacles(stageId);
+    this.waterZones = [];
+    this.flyingProps = [];
+    this.pendingBlasts = [];
+    this.deskRespawnTimer = 24;
     this.vaultingDesk = false;
     this.vaultMsgCooldown = 0;
     this.player = this.createInitialPlayer();
@@ -752,7 +761,7 @@ export class SurvivorEngine {
     x: number,
     y: number,
     radius: number,
-    d: DeskObstacle
+    d: MapObstacle
   ): { hit: boolean; nx: number; ny: number; overlap: number } {
     const cx = clamp(x, d.x, d.x + d.w);
     const cy = clamp(y, d.y, d.y + d.h);
@@ -766,7 +775,6 @@ export class SurvivorEngine {
     if (dist > 0.001) {
       return { hit: true, nx: dx / dist, ny: dy / dist, overlap: radius - dist };
     }
-    // Center is inside desk rectangle (e.g. dash ended on top of desk) — push out along nearest edge
     const left = x - d.x;
     const right = d.x + d.w - x;
     const top = y - d.y;
@@ -778,34 +786,101 @@ export class SurvivorEngine {
     return { hit: true, nx: 0, ny: 1, overlap: bottom + radius };
   }
 
-  private damageDesk(desk: DeskObstacle, amount: number, byBossCrash = false): void {
-    const idx = this.desks.indexOf(desk);
+  private damageDesk(ob: MapObstacle, amount: number, byBossCrash = false): void {
+    if (!ob.solid) return;
+    const idx = this.obstacles.indexOf(ob);
     if (idx === -1) return;
-    desk.hp -= amount;
-    desk.hitFlash = 0.09;
-    this.spawnParticles(desk.x + desk.w / 2, desk.y + desk.h / 2, '#d97706', 4, 110);
-    if (desk.hp <= 0) {
-      this.destroyDesk(desk, byBossCrash);
+    ob.hp -= amount;
+    ob.hitFlash = 0.09;
+    const pColor =
+      ob.kind === 'dustcan'
+        ? '#ef4444'
+        : ob.kind === 'watercooler'
+          ? '#38bdf8'
+          : ob.kind === 'trashcan'
+            ? '#94a3b8'
+            : '#d97706';
+    this.spawnParticles(ob.x + ob.w / 2, ob.y + ob.h / 2, pColor, 4, 110);
+    if (ob.hp <= 0) {
+      this.destroyDesk(ob, byBossCrash);
     } else if (!byBossCrash) {
       this.audio.play('woodHit');
     }
   }
 
-  private destroyDesk(desk: DeskObstacle, byBossCrash = false): void {
-    const idx = this.desks.indexOf(desk);
+  private destroyDesk(ob: MapObstacle, byBossCrash = false): void {
+    const idx = this.obstacles.indexOf(ob);
     if (idx === -1) return;
-    this.desks.splice(idx, 1);
-    const cx = desk.x + desk.w / 2;
-    const cy = desk.y + desk.h / 2;
+    this.obstacles.splice(idx, 1);
+    const cx = ob.x + ob.w / 2;
+    const cy = ob.y + ob.h / 2;
 
+    if (ob.kind === 'bookshelf') {
+      this.audio.play('bookshelf');
+      this.addShake(10, 0.35);
+      this.spawnParticles(cx, cy, '#d97706', 22, 230);
+      this.spawnFloatText(cx, cy - 22, '📚 知識的重壓！', '#f59e0b', 22);
+      const dmg = 95 * this.getDamageMult();
+      for (const e of [...this.enemies]) {
+        const dx = e.x - cx;
+        const dy = e.y - cy;
+        const dist = Math.hypot(dx, dy) || 1;
+        if (dist <= 175) {
+          this.damageEnemy(e, dmg, (dx / dist) * 260, (dy / dist) * 260);
+          if (!e.isBoss) e.stunTimer = Math.max(e.stunTimer, 1.5);
+        }
+      }
+      for (let i = 0; i < 3; i++) {
+        this.spawnPickup('xp', cx + randomRange(-28, 28), cy + randomRange(-22, 22), 24);
+      }
+      return;
+    }
+
+    if (ob.kind === 'watercooler') {
+      this.audio.play('splash');
+      this.spawnParticles(cx, cy, '#38bdf8', 22, 200);
+      this.spawnFloatText(cx, cy - 20, '🚰 飲水機爆管！', '#38bdf8', 20);
+      this.waterZones.push({
+        x: cx,
+        y: cy,
+        radius: 165,
+        life: 6.5,
+        maxLife: 6.5,
+        healedPlayer: false,
+      });
+      while (this.waterZones.length > 10) this.waterZones.shift();
+      return;
+    }
+
+    if (ob.kind === 'trashcan') {
+      this.audio.play('deskBreak');
+      this.spawnParticles(cx, cy, '#94a3b8', 16, 180);
+      this.spawnFloatText(cx, cy - 18, '🗑️ 垃圾桶爆開！', '#cbd5e1', 18);
+      for (let i = 0; i < 2; i++) {
+        this.spawnPickup('coin', cx + randomRange(-20, 20), cy + randomRange(-16, 16), Math.round(9 * this.stage.coinScale));
+      }
+      return;
+    }
+
+    if (ob.kind === 'dustcan') {
+      this.pendingBlasts.push({
+        x: cx,
+        y: cy,
+        radius: 195,
+        damage: 125 * this.getDamageMult(),
+        delay: 0.04,
+      });
+      return;
+    }
+
+    // Default: school desk drawer loot surprise!
     this.audio.play('deskBreak');
     this.addShake(byBossCrash ? 9 : 4, byBossCrash ? 0.3 : 0.16);
-    this.spawnParticles(cx, cy, desk.fragile ? '#facc15' : '#b45309', 16, 210);
+    this.spawnParticles(cx, cy, ob.fragile ? '#facc15' : '#b45309', 16, 210);
 
-    // Drawer loot surprise!
     const r = Math.random();
     if (r < 0.45) {
-      const count = desk.fragile ? 3 : 2;
+      const count = ob.fragile ? 3 : 2;
       for (let i = 0; i < count; i++) {
         this.spawnPickup('coin', cx + randomRange(-24, 24), cy + randomRange(-20, 20), Math.round(10 * this.stage.coinScale));
       }
@@ -817,7 +892,6 @@ export class SurvivorEngine {
       this.spawnPickup('magnet', cx, cy, 1);
       this.spawnFloatText(cx, cy - 16, '🧲 抽屜磁鐵！', '#7c3aed', 18);
     } else {
-      // Table-flip AoE shockwave!
       this.spawnFloatText(cx, cy - 18, '💥 翻桌啦！', '#dc2626', 22);
       this.spawnPickup('coin', cx, cy, Math.round(18 * this.stage.coinScale));
       const snapEnemies = [...this.enemies];
@@ -1066,7 +1140,8 @@ export class SurvivorEngine {
             }
           }
         }
-        for (const dk of [...this.desks]) {
+        for (const dk of [...this.obstacles]) {
+          if (!dk.solid) continue;
           const dcx = dk.x + dk.w / 2 - this.player.x;
           const dcy = dk.y + dk.h / 2 - this.player.y;
           if (Math.hypot(dcx, dcy) <= s.radius + Math.max(dk.w, dk.h) * 0.48) {
@@ -1432,26 +1507,66 @@ export class SurvivorEngine {
     this.player.x = clamp(this.player.x + this.player.vx * dt, 24, WORLD_W - 24);
     this.player.y = clamp(this.player.y + this.player.vy * dt, 24, WORLD_H - 24);
 
-    // Desk collision vs. Dash Vaulting!
+    // Obstacle timers, Springpad launch, Trashcan kick bowling, & Dash Vaulting!
     if (this.vaultMsgCooldown > 0) this.vaultMsgCooldown -= dt;
-    for (const d of this.desks) {
-      if (d.hitFlash > 0) d.hitFlash = Math.max(0, d.hitFlash - dt);
+    for (const ob of this.obstacles) {
+      if (ob.hitFlash > 0) ob.hitFlash = Math.max(0, ob.hitFlash - dt);
+      if (ob.cooldown > 0) ob.cooldown = Math.max(0, ob.cooldown - dt);
     }
+
+    // Springpad launch for player
+    for (const ob of this.obstacles) {
+      if (ob.kind !== 'springpad' || ob.cooldown > 0) continue;
+      if (this.resolveCircleDesk(this.player.x, this.player.y, this.player.radius + 4, ob).hit) {
+        ob.cooldown = 1.4;
+        const moving = Math.hypot(this.player.vx, this.player.vy) > 10;
+        const ang = moving ? Math.atan2(this.player.vy, this.player.vx) : this.player.lastMoveAngle;
+        this.player.dashVx = Math.cos(ang) * 580;
+        this.player.dashVy = Math.sin(ang) * 580;
+        this.player.dashTimer = 0.28;
+        this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.38);
+        this.audio.play('boing');
+        this.spawnParticles(ob.x + ob.w / 2, ob.y + ob.h / 2, '#facc15', 14, 180);
+        this.spawnFloatText(this.player.x, this.player.y - 34, '🦘 彈射起飛！', '#eab308', 21);
+        break;
+      }
+    }
+
     this.vaultingDesk = false;
     if (this.player.dashTimer > 0) {
-      for (const d of this.desks) {
-        if (this.resolveCircleDesk(this.player.x, this.player.y, this.player.radius, d).hit) {
+      for (const ob of [...this.obstacles]) {
+        if (!ob.solid) continue;
+        if (!this.resolveCircleDesk(this.player.x, this.player.y, this.player.radius + 4, ob).hit) continue;
+        if (ob.kind === 'trashcan') {
+          // Kick trashcan like a bowling ball!
+          const idx = this.obstacles.indexOf(ob);
+          if (idx !== -1) this.obstacles.splice(idx, 1);
+          const ang = Math.atan2(this.player.dashVy, this.player.dashVx);
+          this.flyingProps.push({
+            x: ob.x + ob.w / 2,
+            y: ob.y + ob.h / 2,
+            vx: Math.cos(ang) * 650,
+            vy: Math.sin(ang) * 650,
+            radius: 22,
+            life: 0.9,
+            angle: 0,
+            hitIds: new Set(),
+          });
+          this.audio.play('bowling');
+          this.addShake(5, 0.16);
+          this.spawnFloatText(ob.x + ob.w / 2, ob.y - 12, '🎳 踢飛垃圾桶！', '#38bdf8', 20);
+        } else {
           this.vaultingDesk = true;
           if (this.vaultMsgCooldown <= 0) {
             this.vaultMsgCooldown = 0.65;
             this.spawnFloatText(this.player.x, this.player.y - 34, '翻桌！', '#38bdf8', 19);
           }
-          break;
         }
       }
     } else {
-      for (const d of this.desks) {
-        const res = this.resolveCircleDesk(this.player.x, this.player.y, this.player.radius, d);
+      for (const ob of this.obstacles) {
+        if (!ob.solid) continue;
+        const res = this.resolveCircleDesk(this.player.x, this.player.y, this.player.radius, ob);
         if (res.hit) {
           this.player.x += res.nx * res.overlap;
           this.player.y += res.ny * res.overlap;
@@ -1459,32 +1574,108 @@ export class SurvivorEngine {
       }
     }
 
-    // Long-stage desk replenishment so cover & loot stay lively
-    if (this.desks.length < 12) {
+    // Long-stage obstacle replenishment so map stays lively
+    if (this.obstacles.length < 28) {
       this.deskRespawnTimer -= dt;
       if (this.deskRespawnTimer <= 0) {
-        this.deskRespawnTimer = 35;
+        this.deskRespawnTimer = 24;
         const pos = this.getSpawnPositionAroundCamera();
-        const style: DeskObstacle['style'] =
-          this.stage.id === 'chalkboard'
-            ? 'chalk'
-            : this.stage.id === 'blueprint'
-              ? 'drafting'
-              : this.stage.id === 'exam'
-                ? 'exam'
-                : 'wood';
-        this.desks.push({
-          id: this.nextDeskId++,
-          x: clamp(pos.x, 180, WORLD_W - 280),
-          y: clamp(pos.y, 180, WORLD_H - 260),
-          w: style === 'drafting' ? 106 : 88,
-          h: style === 'drafting' ? 56 : 50,
-          hp: 75,
-          maxHp: 75,
-          fragile: true,
-          hitFlash: 0,
-          style,
-        });
+        this.obstacles.push(
+          createReplacementObstacle(
+            this.stage.id,
+            clamp(pos.x, 180, WORLD_W - 280),
+            clamp(pos.y, 180, WORLD_H - 260),
+            this.nextDeskId++
+          )
+        );
+      }
+    }
+
+    // Delayed chain-reaction chalk dust explosions!
+    for (let i = this.pendingBlasts.length - 1; i >= 0; i--) {
+      const bl = this.pendingBlasts[i];
+      bl.delay -= dt;
+      if (bl.delay <= 0) {
+        this.pendingBlasts.splice(i, 1);
+        this.audio.play('bomb');
+        this.addShake(11, 0.36);
+        this.spawnParticles(bl.x, bl.y, '#ef4444', 28, 280);
+        this.spawnParticles(bl.x, bl.y, '#fef08a', 14, 210);
+        this.spawnFloatText(bl.x, bl.y - 24, '💥 粉塵大爆破！', '#ef4444', 24);
+        for (const e of [...this.enemies]) {
+          const dx = e.x - bl.x;
+          const dy = e.y - bl.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          if (dist <= bl.radius + e.radius) {
+            this.damageEnemy(e, bl.damage, (dx / dist) * 340, (dy / dist) * 340);
+          }
+        }
+        // Trigger chain reactions on nearby destructible obstacles!
+        for (const ob of [...this.obstacles]) {
+          if (!ob.solid) continue;
+          if (this.resolveCircleDesk(bl.x, bl.y, bl.radius * 0.92, ob).hit) {
+            this.damageDesk(ob, 120, true);
+          }
+        }
+      }
+    }
+
+    // Watercooler icy slow zones (slows enemies, cancels bombers, heals player once)
+    for (let i = this.waterZones.length - 1; i >= 0; i--) {
+      const wz = this.waterZones[i];
+      wz.life -= dt;
+      if (!wz.healedPlayer && Math.hypot(this.player.x - wz.x, this.player.y - wz.y) < wz.radius) {
+        wz.healedPlayer = true;
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 18);
+        this.audio.play('heal');
+        this.spawnFloatText(this.player.x, this.player.y - 28, '💧 冰涼解渴 +18 HP', '#38bdf8', 20);
+      }
+      for (const e of this.enemies) {
+        if (Math.hypot(e.x - wz.x, e.y - wz.y) < wz.radius) {
+          e.slowTimer = Math.max(e.slowTimer, 0.35);
+          e.slowFactor = Math.min(e.slowFactor, 0.35);
+          if (e.kind === 'bomber' && e.fuseTimer > 0) {
+            e.fuseTimer = 0;
+          }
+        }
+      }
+      if (wz.life <= 0) this.waterZones.splice(i, 1);
+    }
+
+    // Flying kicked trashcans bowling through enemies & barrels!
+    for (let i = this.flyingProps.length - 1; i >= 0; i--) {
+      const fp = this.flyingProps[i];
+      fp.life -= dt;
+      fp.x += fp.vx * dt;
+      fp.y += fp.vy * dt;
+      fp.angle += dt * 18;
+      if (fp.x < 30 || fp.x > WORLD_W - 30 || fp.y < 30 || fp.y > WORLD_H - 30) {
+        fp.life = 0;
+      }
+      for (const e of [...this.enemies]) {
+        if (fp.hitIds.has(e.id)) continue;
+        if (Math.hypot(e.x - fp.x, e.y - fp.y) < fp.radius + e.radius) {
+          fp.hitIds.add(e.id);
+          const spd = Math.hypot(fp.vx, fp.vy) || 1;
+          this.audio.play('bowling');
+          this.damageEnemy(e, 75 * this.getDamageMult(), (fp.vx / spd) * 340, (fp.vy / spd) * 340);
+          if (fp.hitIds.size >= 3) {
+            this.spawnFloatText(e.x, e.y - 26, '🎳 全倒！', '#facc15', 22);
+          }
+        }
+      }
+      for (const ob of [...this.obstacles]) {
+        if (!ob.solid) continue;
+        if (this.resolveCircleDesk(fp.x, fp.y, fp.radius, ob).hit) {
+          this.damageDesk(ob, 120);
+          fp.life = Math.min(fp.life, 0.05);
+          break;
+        }
+      }
+      if (fp.life <= 0) {
+        this.spawnParticles(fp.x, fp.y, '#94a3b8', 12, 160);
+        this.spawnPickup('coin', fp.x, fp.y, Math.round(12 * this.stage.coinScale));
+        this.flyingProps.splice(i, 1);
       }
     }
 
@@ -1636,14 +1827,16 @@ export class SurvivorEngine {
           e.dashTimer -= dt;
           e.x += e.dashVx * dt;
           e.y += e.dashVy * dt;
-          // Boss crashing into a desk smashes it & gets stunned!
-          for (const dk of [...this.desks]) {
+          // Boss crashing into any solid obstacle smashes it & gets stunned!
+          for (const dk of [...this.obstacles]) {
+            if (!dk.solid) continue;
             if (this.resolveCircleDesk(e.x, e.y, e.radius, dk).hit) {
+              const isShelf = dk.kind === 'bookshelf';
               this.destroyDesk(dk, true);
               e.dashTimer = 0;
-              e.stunTimer = 1.6;
-              this.damageEnemy(e, Math.round(e.maxHp * 0.05), 0, 0);
-              this.spawnFloatText(e.x, e.y - e.radius - 28, '💫 撞桌暈眩！', '#facc15', 22);
+              e.stunTimer = isShelf ? 2.0 : 1.6;
+              this.damageEnemy(e, Math.round(e.maxHp * (isShelf ? 0.06 : 0.05)), 0, 0);
+              this.spawnFloatText(e.x, e.y - e.radius - 28, isShelf ? '💫 撞櫃暈眩！' : '💫 撞桌暈眩！', '#facc15', 22);
               break;
             }
           }
@@ -1727,6 +1920,13 @@ export class SurvivorEngine {
           }
         }
       } else {
+        if (e.stunTimer > 0) {
+          e.stunTimer = Math.max(0, e.stunTimer - dt);
+          e.vx = 0;
+          e.vy = 0;
+          e.x += e.knockX * dt;
+          e.y += e.knockY * dt;
+        } else {
         if (e.kind === 'shooter' && d < 280) {
           e.vx = -nx * e.speed * 0.2 * moveMult;
           e.vy = -ny * e.speed * 0.2 * moveMult;
@@ -1736,6 +1936,19 @@ export class SurvivorEngine {
         }
         e.x += (e.vx + e.knockX) * dt;
         e.y += (e.vy + e.knockY) * dt;
+
+        // Springpad bounces regular enemies away!
+        for (const ob of this.obstacles) {
+          if (ob.kind !== 'springpad' || ob.cooldown > 0) continue;
+          if (this.resolveCircleDesk(e.x, e.y, e.radius, ob).hit) {
+            ob.cooldown = 0.6;
+            const bAng = Math.atan2(e.y - this.player.y, e.x - this.player.x);
+            this.audio.play('boing');
+            this.damageEnemy(e, 20, Math.cos(bAng) * 420, Math.sin(bAng) * 420);
+            this.spawnFloatText(e.x, e.y - 20, '彈飛！', '#facc15', 16);
+            break;
+          }
+        }
 
         if (e.kind === 'shooter' && d < 460) {
           e.attackTimer -= dt;
@@ -1764,12 +1977,14 @@ export class SurvivorEngine {
             continue;
           }
         }
+        }
       }
 
       e.knockX *= Math.pow(0.02, dt);
       e.knockY *= Math.pow(0.02, dt);
-      // Smooth slide around desks
-      for (const dk of this.desks) {
+      // Smooth slide around solid obstacles
+      for (const dk of this.obstacles) {
+        if (!dk.solid) continue;
         const res = this.resolveCircleDesk(e.x, e.y, e.radius, dk);
         if (res.hit) {
           e.x += res.nx * res.overlap;
@@ -1903,8 +2118,8 @@ export class SurvivorEngine {
               this.damageEnemy(e, p.damage, 0, 0);
             }
           }
-          for (const dk of [...this.desks]) {
-            if (this.resolveCircleDesk(p.x, p.y, p.aoeRadius, dk).hit) {
+          for (const dk of [...this.obstacles]) {
+            if (dk.solid && this.resolveCircleDesk(p.x, p.y, p.aoeRadius, dk).hit) {
               this.damageDesk(dk, p.damage * 0.85);
             }
           }
@@ -1922,9 +2137,10 @@ export class SurvivorEngine {
       }
 
       if (p.kind !== 'inkbomb') {
-        // Desk collision for player projectiles
+        // Solid obstacle collision for player projectiles
         let hitDeskRemoved = false;
-        for (const dk of [...this.desks]) {
+        for (const dk of [...this.obstacles]) {
+          if (!dk.solid) continue;
           const res = this.resolveCircleDesk(p.x, p.y, p.radius, dk);
           if (!res.hit) continue;
           if (p.kind === 'pencil' || p.kind === 'staple') {
@@ -2047,10 +2263,10 @@ export class SurvivorEngine {
         this.enemyBullets.splice(i, 1);
         continue;
       }
-      // Desks act as solid cover against enemy ink bullets!
+      // Solid obstacles act as cover against enemy ink bullets!
       let blocked = false;
-      for (const dk of [...this.desks]) {
-        if (this.resolveCircleDesk(b.x, b.y, b.radius, dk).hit) {
+      for (const dk of [...this.obstacles]) {
+        if (dk.solid && this.resolveCircleDesk(b.x, b.y, b.radius, dk).hit) {
           this.damageDesk(dk, 10);
           this.enemyBullets.splice(i, 1);
           blocked = true;
@@ -2230,7 +2446,9 @@ export class SurvivorEngine {
       particles: this.particles,
       floatingTexts: this.floatingTexts,
       dashGhosts: this.dashGhosts,
-      desks: this.desks,
+      obstacles: this.obstacles,
+      waterZones: this.waterZones,
+      flyingProps: this.flyingProps,
       vaultingDesk: this.vaultingDesk,
       landmarks: this.landmarks,
       joystick: this.joystick,

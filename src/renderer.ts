@@ -4,13 +4,14 @@ import {
   WORLD_W,
   type BeamTelegraph,
   type DashGhost,
-  type DeskObstacle,
   type Enemy,
   type EnemyBullet,
   type FloatingText,
+  type FlyingProp,
   type InkPuddle,
   type JoystickState,
   type LightningFx,
+  type MapObstacle,
   type Particle,
   type Pickup,
   type PlayerState,
@@ -18,6 +19,7 @@ import {
   type SlashFx,
   type StageMeta,
   type TapeTrap,
+  type WaterZone,
   type WaveFx,
   type WeaponSlot,
   type WorldLandmark,
@@ -49,7 +51,9 @@ export interface RenderState {
   particles: Particle[];
   floatingTexts: FloatingText[];
   dashGhosts: DashGhost[];
-  desks: DeskObstacle[];
+  obstacles: MapObstacle[];
+  waterZones: WaterZone[];
+  flyingProps: FlyingProp[];
   vaultingDesk: boolean;
   landmarks: WorldLandmark[];
   joystick: JoystickState;
@@ -454,7 +458,60 @@ export function renderGameFrame(
 
   drawStageBackground(g, stage, camX, camY, worldViewW, worldViewH);
   drawLandmarks(g, state.landmarks, camX, camY, worldViewW, worldViewH);
-  drawDesks(g, state.desks, camX, camY, worldViewW, worldViewH, state.time);
+
+  // Icy watercooler splash zones (floor-level)
+  for (const wz of state.waterZones) {
+    if (wz.x < camX - wz.radius || wz.x > camX + worldViewW + wz.radius) continue;
+    const alpha = Math.min(1, wz.life / Math.min(0.8, wz.maxLife));
+    const ripple = Math.sin(state.time * 4 + wz.x) * 4;
+    g.save();
+    g.globalAlpha = alpha * 0.42;
+    g.fillStyle = '#38bdf8';
+    g.beginPath();
+    g.ellipse(wz.x, wz.y, wz.radius + ripple, (wz.radius + ripple) * 0.82, 0, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = '#e0f2fe';
+    g.lineWidth = 3;
+    g.stroke();
+    if (!wz.healedPlayer) {
+      g.globalAlpha = alpha * 0.9;
+      g.fillStyle = '#0369a1';
+      g.font = '900 13px "Microsoft JhengHei", system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.fillText('💧 +HP', wz.x, wz.y + 4);
+    }
+    g.restore();
+  }
+
+  drawObstacles(g, state.obstacles, camX, camY, worldViewW, worldViewH, state.time);
+
+  // Flying kicked trashcans (bowling props)
+  for (const fp of state.flyingProps) {
+    g.save();
+    g.translate(fp.x, fp.y);
+    g.rotate(fp.angle);
+    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    g.beginPath();
+    g.arc(3, 5, fp.radius, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#64748b';
+    g.strokeStyle = '#0f172a';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(0, 0, fp.radius, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.strokeStyle = '#f8fafc';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(0, 0, fp.radius - 6, 0, Math.PI * 1.4);
+    g.stroke();
+    g.font = '18px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('🗑️', 0, 1);
+    g.restore();
+  }
 
   // Tape traps
   for (const t of state.tapeTraps) {
@@ -984,9 +1041,14 @@ function drawMinimap(
     Math.min(size, state.worldViewH * sy)
   );
 
-  for (const d of state.desks) {
-    g.fillStyle = d.fragile ? 'rgba(250, 204, 21, 0.7)' : 'rgba(180, 83, 9, 0.6)';
-    g.fillRect(mx + d.x * sx, my + d.y * sy, Math.max(2, d.w * sx), Math.max(1.5, d.h * sy));
+  for (const ob of state.obstacles) {
+    if (ob.kind === 'dustcan') g.fillStyle = 'rgba(239, 68, 68, 0.85)';
+    else if (ob.kind === 'watercooler') g.fillStyle = 'rgba(56, 189, 248, 0.85)';
+    else if (ob.kind === 'springpad') g.fillStyle = 'rgba(34, 197, 94, 0.85)';
+    else if (ob.kind === 'trashcan') g.fillStyle = 'rgba(148, 163, 184, 0.8)';
+    else if (ob.kind === 'bookshelf') g.fillStyle = 'rgba(217, 119, 6, 0.85)';
+    else g.fillStyle = ob.fragile ? 'rgba(250, 204, 21, 0.7)' : 'rgba(180, 83, 9, 0.6)';
+    g.fillRect(mx + ob.x * sx, my + ob.y * sy, Math.max(2, ob.w * sx), Math.max(1.8, ob.h * sy));
   }
 
   for (const pk of state.pickups) {
@@ -1025,105 +1087,178 @@ function drawMinimap(
   g.restore();
 }
 
-function drawDesks(
+function drawObstacles(
   g: CanvasRenderingContext2D,
-  desks: DeskObstacle[],
+  obstacles: MapObstacle[],
   camX: number,
   camY: number,
   viewW: number,
   viewH: number,
   time: number
 ): void {
-  for (const d of desks) {
+  for (const d of obstacles) {
     if (d.x + d.w < camX - 40 || d.x > camX + viewW + 40 || d.y + d.h < camY - 40 || d.y > camY + viewH + 40) {
       continue;
     }
 
-    const palette =
-      d.style === 'chalk'
-        ? { top: '#5c4b3b', edge: '#cbd5e1', grain: 'rgba(255,255,255,0.12)', chair: '#475569' }
-        : d.style === 'drafting'
-          ? { top: '#1e3a5f', edge: '#7dd3fc', grain: 'rgba(186,230,253,0.18)', chair: '#334155' }
-          : d.style === 'exam'
-            ? { top: '#e7d5b5', edge: '#78350f', grain: 'rgba(120,53,15,0.12)', chair: '#64748b' }
-            : { top: '#d6a46c', edge: '#713f12', grain: 'rgba(113,63,18,0.16)', chair: '#64748b' };
-
     g.save();
-    // Soft shadow
+    if (d.kind === 'springpad') {
+      const ready = d.cooldown <= 0;
+      const bounce = ready ? Math.sin(time * 7 + d.id) * 2 : 0;
+      g.fillStyle = ready ? '#facc15' : '#94a3b8';
+      g.strokeStyle = ready ? '#1e40af' : '#475569';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.roundRect(d.x, d.y + bounce, d.w, d.h, 10);
+      g.fill();
+      g.stroke();
+
+      // Blue chalkboard eraser sleeve
+      g.fillStyle = ready ? '#2563eb' : '#64748b';
+      g.fillRect(d.x + 4, d.y + bounce + d.h * 0.56, d.w - 8, d.h * 0.36);
+      g.fillStyle = '#fff';
+      g.font = '900 13px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(ready ? '▲ 彈跳 ▲' : '充能中', d.x + d.w / 2, d.y + bounce + d.h * 0.36);
+      g.restore();
+      continue;
+    }
+
+    // Drop shadow for solid props
     g.fillStyle = 'rgba(15, 23, 42, 0.22)';
     g.beginPath();
     g.roundRect(d.x + 4, d.y + 7, d.w, d.h, 6);
     g.fill();
 
-    // Tucked school chair sticking out behind desk
-    const cw = Math.round(d.w * 0.44);
-    const cx = d.x + (d.w - cw) / 2;
-    g.fillStyle = palette.chair;
-    g.strokeStyle = palette.edge;
-    g.lineWidth = 2;
-    g.beginPath();
-    g.roundRect(cx, d.y + d.h - 4, cw, 16, 4);
-    g.fill();
-    g.stroke();
+    if (d.kind === 'desk') {
+      const palette =
+        d.style === 'chalk'
+          ? { top: '#5c4b3b', edge: '#cbd5e1', grain: 'rgba(255,255,255,0.12)', chair: '#475569' }
+          : d.style === 'drafting'
+            ? { top: '#1e3a5f', edge: '#7dd3fc', grain: 'rgba(186,230,253,0.18)', chair: '#334155' }
+            : d.style === 'exam'
+              ? { top: '#e7d5b5', edge: '#78350f', grain: 'rgba(120,53,15,0.12)', chair: '#64748b' }
+              : { top: '#d6a46c', edge: '#713f12', grain: 'rgba(113,63,18,0.16)', chair: '#64748b' };
 
-    // Desk tabletop
-    g.fillStyle = d.hitFlash > 0 ? '#fef08a' : palette.top;
-    g.strokeStyle = d.fragile ? '#f59e0b' : palette.edge;
-    g.lineWidth = d.fragile ? 3 : 2.6;
-    g.beginPath();
-    g.roundRect(d.x, d.y, d.w, d.h, 6);
-    g.fill();
-    g.stroke();
-
-    // Inner bevel & doodle sheet on desk
-    g.strokeStyle = palette.grain;
-    g.lineWidth = 1.6;
-    g.beginPath();
-    g.moveTo(d.x + 10, d.y + d.h * 0.36);
-    g.lineTo(d.x + d.w - 10, d.y + d.h * 0.36);
-    g.moveTo(d.x + 10, d.y + d.h * 0.7);
-    g.lineTo(d.x + d.w - 10, d.y + d.h * 0.7);
-    g.stroke();
-
-    // Small sheet of paper on desktop
-    g.fillStyle = d.style === 'drafting' ? 'rgba(224,242,254,0.85)' : 'rgba(255,255,255,0.78)';
-    g.fillRect(d.x + 14, d.y + 10, 26, 30);
-
-    // Seat number for exam hall desks
-    if (d.style === 'exam' && d.seatNo !== undefined) {
-      g.fillStyle = '#991b1b';
-      g.font = '900 12px system-ui, sans-serif';
-      g.textAlign = 'right';
-      g.textBaseline = 'middle';
-      g.fillText(`#${String(d.seatNo).padStart(2, '0')}`, d.x + d.w - 10, d.y + d.h / 2);
-    }
-
-    // Glinting golden drawer hint on fragile loot desks
-    if (d.fragile) {
-      const shine = 0.55 + 0.45 * Math.sin(time * 5 + d.id);
-      g.fillStyle = `rgba(250, 204, 21, ${shine})`;
-      g.fillRect(d.x + d.w / 2 - 14, d.y + d.h - 6, 28, 5);
-    }
-
-    // Crack lines when fragile or damaged
-    const dmgRatio = 1 - d.hp / d.maxHp;
-    if (d.fragile || dmgRatio > 0.25) {
-      g.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+      const cw = Math.round(d.w * 0.44);
+      const cx = d.x + (d.w - cw) / 2;
+      g.fillStyle = palette.chair;
+      g.strokeStyle = palette.edge;
       g.lineWidth = 2;
       g.beginPath();
-      g.moveTo(d.x + d.w * 0.55, d.y + 4);
-      g.lineTo(d.x + d.w * 0.46, d.y + d.h * 0.48);
-      g.lineTo(d.x + d.w * 0.62, d.y + d.h * 0.86);
+      g.roundRect(cx, d.y + d.h - 4, cw, 16, 4);
+      g.fill();
+      g.stroke();
+
+      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : palette.top;
+      g.strokeStyle = d.fragile ? '#f59e0b' : palette.edge;
+      g.lineWidth = d.fragile ? 3 : 2.6;
+      g.beginPath();
+      g.roundRect(d.x, d.y, d.w, d.h, 6);
+      g.fill();
+      g.stroke();
+
+      g.fillStyle = d.style === 'drafting' ? 'rgba(224,242,254,0.85)' : 'rgba(255,255,255,0.78)';
+      g.fillRect(d.x + 14, d.y + 10, 26, 30);
+
+      if (d.style === 'exam' && d.seatNo !== undefined) {
+        g.fillStyle = '#991b1b';
+        g.font = '900 12px system-ui, sans-serif';
+        g.textAlign = 'right';
+        g.textBaseline = 'middle';
+        g.fillText(`#${String(d.seatNo).padStart(2, '0')}`, d.x + d.w - 10, d.y + d.h / 2);
+      }
+      if (d.fragile) {
+        const shine = 0.55 + 0.45 * Math.sin(time * 5 + d.id);
+        g.fillStyle = `rgba(250, 204, 21, ${shine})`;
+        g.fillRect(d.x + d.w / 2 - 14, d.y + d.h - 6, 28, 5);
+      }
+    } else if (d.kind === 'bookshelf') {
+      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#78350f';
+      g.strokeStyle = '#451a03';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.roundRect(d.x, d.y, d.w, d.h, 5);
+      g.fill();
+      g.stroke();
+      const colors = ['#ef4444', '#3b82f6', '#22c55e', '#facc15', '#a855f7', '#fb923c', '#06b6d4'];
+      for (let i = 0; i < 8; i++) {
+        g.fillStyle = colors[(i + d.id) % colors.length];
+        g.fillRect(d.x + 8 + i * 12.5, d.y + 7, 10, d.h - 14);
+      }
+    } else if (d.kind === 'watercooler') {
+      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#f1f5f9';
+      g.strokeStyle = '#0284c7';
+      g.lineWidth = 2.8;
+      g.beginPath();
+      g.roundRect(d.x, d.y, d.w, d.h, 8);
+      g.fill();
+      g.stroke();
+      const cx = d.x + d.w / 2;
+      const cy = d.y + d.h / 2;
+      g.fillStyle = '#38bdf8';
+      g.beginPath();
+      g.arc(cx, cy, 15, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.75)';
+      g.beginPath();
+      g.arc(cx - 5, cy - 5 + Math.sin(time * 4 + d.id) * 1.5, 4, 0, Math.PI * 2);
+      g.fill();
+    } else if (d.kind === 'trashcan') {
+      const cx = d.x + d.w / 2;
+      const cy = d.y + d.h / 2;
+      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#64748b';
+      g.strokeStyle = '#1e293b';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.arc(cx, cy, d.w * 0.46, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#e2e8f0';
+      g.beginPath();
+      g.arc(cx - 6, cy - 4, 6, 0, Math.PI * 2);
+      g.arc(cx + 6, cy + 3, 5.5, 0, Math.PI * 2);
+      g.fill();
+      g.font = '12px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.fillText('💨踢', cx, d.y - 4);
+    } else {
+      // dustcan (explosive chalk dust barrel)
+      const cx = d.x + d.w / 2;
+      const cy = d.y + d.h / 2;
+      const pulse = 0.65 + 0.35 * Math.sin(time * 6 + d.id);
+      g.fillStyle = d.hitFlash > 0 ? '#fef08a' : '#dc2626';
+      g.strokeStyle = `rgba(254, 240, 138, ${pulse})`;
+      g.lineWidth = 3.2;
+      g.beginPath();
+      g.arc(cx, cy, d.w * 0.46, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#fef08a';
+      g.font = '900 18px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('!', cx, cy + 1);
+    }
+
+    // Cracks when damaged
+    if (d.fragile || 1 - d.hp / d.maxHp > 0.28) {
+      g.strokeStyle = 'rgba(15, 23, 42, 0.52)';
+      g.lineWidth = 1.8;
+      g.beginPath();
+      g.moveTo(d.x + d.w * 0.58, d.y + 5);
+      g.lineTo(d.x + d.w * 0.45, d.y + d.h * 0.5);
+      g.lineTo(d.x + d.w * 0.62, d.y + d.h * 0.85);
       g.stroke();
     }
 
-    // Tiny HP bar when damaged
     if (d.hp < d.maxHp) {
-      const bw = d.w - 16;
-      g.fillStyle = 'rgba(15, 23, 42, 0.4)';
-      g.fillRect(d.x + 8, d.y - 8, bw, 4);
-      g.fillStyle = d.fragile ? '#facc15' : '#f97316';
-      g.fillRect(d.x + 8, d.y - 8, bw * Math.max(0, d.hp / d.maxHp), 4);
+      const bw = d.w - 10;
+      g.fillStyle = 'rgba(15, 23, 42, 0.45)';
+      g.fillRect(d.x + 5, d.y - 8, bw, 4);
+      g.fillStyle = d.kind === 'dustcan' ? '#ef4444' : d.kind === 'watercooler' ? '#38bdf8' : '#facc15';
+      g.fillRect(d.x + 5, d.y - 8, bw * Math.max(0, d.hp / d.maxHp), 4);
     }
 
     g.restore();

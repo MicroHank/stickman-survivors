@@ -28,6 +28,10 @@ export type SfxName =
   | 'bossShoot'
   | 'woodHit'
   | 'deskBreak'
+  | 'boing'
+  | 'splash'
+  | 'bookshelf'
+  | 'bowling'
   | 'bossDefeat'
   | 'victory'
   | 'buy'
@@ -412,6 +416,26 @@ export class SoundEngine {
         this.noiseBurst(0.26, 'lowpass', 1350, 260, 0.15);
         this.tone(180, 58, 0.2, 'sawtooth', 0.1);
         this.tone(420, 180, 0.11, 'square', 0.055, 0.03);
+        break;
+      case 'boing':
+        this.tone(180, 540, 0.16, 'sine', 0.12, 0);
+        this.tone(540, 320, 0.12, 'triangle', 0.08, 0.09);
+        break;
+      case 'splash':
+        this.noiseBurst(0.32, 'bandpass', 1600, 480, 0.14, 0);
+        this.tone(520, 210, 0.2, 'sine', 0.08, 0);
+        this.tone(720, 960, 0.1, 'sine', 0.05, 0.08);
+        break;
+      case 'bookshelf':
+        this.noiseBurst(0.36, 'lowpass', 950, 160, 0.16, 0);
+        this.tone(140, 46, 0.28, 'sawtooth', 0.13, 0);
+        this.tone(260, 110, 0.14, 'square', 0.05, 0.09);
+        this.tone(190, 95, 0.12, 'triangle', 0.06, 0.18);
+        break;
+      case 'bowling':
+        if (!this.canPlay('bowling', 70)) return;
+        this.noiseBurst(0.08, 'bandpass', 1400, 600, 0.1);
+        this.tone(320, 120, 0.11, 'triangle', 0.1);
         break;
       case 'bossDefeat':
         this.noiseBurst(0.3, 'lowpass', 1400, 220, 0.12, 0);
