@@ -57,7 +57,12 @@ export type AchievementId =
   | 'feverManiac'
   | 'noHitClear';
 
-export type ControlAction = 'up' | 'down' | 'left' | 'right' | 'dash' | 'jump';
+export type SynergyId = 'geometry' | 'scholar' | 'blades';
+export type PetId = 'none' | 'dog' | 'paperplane' | 'eraserfairy';
+export type ChallengeModId = 'hardHp' | 'threeWeapons' | 'noRegen' | 'doubleSwarm';
+export type EliteVariant = 'shield' | 'splitter' | 'pressure';
+
+export type ControlAction = 'up' | 'down' | 'left' | 'right' | 'dash' | 'jump' | 'ultimate';
 export type KeyBindings = Record<ControlAction, string>;
 
 export type GamePhase =
@@ -164,6 +169,7 @@ export interface BossMeta {
   icon: string;
   weaponName: string;
   introLine: string;
+  phase2Line: string;
   taunts: readonly string[];
   color: string;
   darkColor: string;
@@ -219,6 +225,8 @@ export interface MetaSaveData {
   clearedStages: StageId[];
   unlockedCharacters: CharacterId[];
   selectedCharacter: CharacterId;
+  unlockedPets: PetId[];
+  selectedPet: PetId;
   unlockedHats: HatId[];
   selectedHat: HatId;
   unlockedAchievements: AchievementId[];
@@ -376,6 +384,11 @@ export interface Enemy {
   tauntText?: string;
   tauntTimer: number;
   tauntCooldown: number;
+  eliteVariant?: EliteVariant;
+  isSplitChild?: boolean;
+  phase2?: boolean;
+  confusedTimer?: number;
+  frozenTimer?: number;
 }
 
 export type ObstacleKind =
@@ -387,7 +400,9 @@ export type ObstacleKind =
   | 'dustcan'
   | 'vending'
   | 'alcohollamp'
-  | 'beaker';
+  | 'beaker'
+  | 'extinguisher'
+  | 'waxfloor';
 
 export interface MapObstacle {
   id: number;
@@ -416,7 +431,7 @@ export interface WaterZone {
 }
 
 export interface HazardZone {
-  kind: 'fire' | 'acid';
+  kind: 'fire' | 'acid' | 'frost';
   x: number;
   y: number;
   radius: number;
@@ -447,7 +462,7 @@ export interface PendingBlast {
 }
 
 export interface Projectile {
-  kind: 'pencil' | 'ruler' | 'inkbomb' | 'staple' | 'compass';
+  kind: 'pencil' | 'ruler' | 'inkbomb' | 'staple' | 'compass' | 'swordwave';
   sourceWeapon: WeaponId;
   evolved?: boolean;
   x: number;
@@ -621,7 +636,47 @@ export interface WorldLandmark {
   text?: string;
 }
 
-export type CampusEventKind = 'bellRush' | 'popQuiz' | 'lunchCart' | 'cleaningSweep';
+export type CampusEventKind = 'bellRush' | 'popQuiz' | 'lunchCart' | 'cleaningSweep' | 'blackout';
+
+export interface BlackMarketOffer {
+  id: 'heal' | 'upgrade' | 'shield';
+  icon: string;
+  name: string;
+  cost: number;
+  offsetX: number;
+  offsetY: number;
+  bought: boolean;
+}
+
+export interface BlackMarketState {
+  x: number;
+  y: number;
+  timeLeft: number;
+  maxTime: number;
+  offers: BlackMarketOffer[];
+}
+
+export interface PetEntityState {
+  id: PetId;
+  x: number;
+  y: number;
+  facing: number;
+  animPhase: number;
+  actionTimer: number;
+  targetX?: number;
+  targetY?: number;
+}
+
+export interface BookDropFx {
+  x: number;
+  y: number;
+  radius: number;
+  delay: number;
+  maxDelay: number;
+  life: number;
+  damage: number;
+  impacted: boolean;
+}
 
 export interface QuizCircle {
   label: 'A' | 'B' | 'C';
@@ -807,6 +862,20 @@ export interface HudSnapshot {
     maxCooldown: number;
     airborne: boolean;
   };
+  ultimate: {
+    name: string;
+    icon: string;
+    cooldown: number;
+    maxCooldown: number;
+    activeTimer: number;
+  };
+  activeSynergies: SynergyId[];
+  activeChallengeMods: ChallengeModId[];
+  perfectDodgeCrit: boolean;
+  blackMarket: {
+    timeLeft: number;
+    offersLeft: number;
+  } | null;
   muted: boolean;
   bgmMuted: boolean;
 }

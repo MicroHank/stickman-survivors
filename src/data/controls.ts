@@ -14,6 +14,7 @@ export const CONTROL_ACTIONS: readonly ControlActionMeta[] = [
   { id: 'right', label: '向右移動', icon: '➡️', group: 'move' },
   { id: 'dash', label: '滑行閃避', icon: '💨', group: 'skill' },
   { id: 'jump', label: '跳躍障礙', icon: '🦘', group: 'skill' },
+  { id: 'ultimate', label: '角色大招', icon: '🔥', group: 'skill' },
 ];
 
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
@@ -23,6 +24,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   right: 'KeyD',
   dash: 'Space',
   jump: 'ShiftLeft',
+  ultimate: 'KeyQ',
 };
 
 export const ARROW_KEY_BINDINGS: KeyBindings = {
@@ -32,6 +34,7 @@ export const ARROW_KEY_BINDINGS: KeyBindings = {
   right: 'ArrowRight',
   dash: 'Space',
   jump: 'ShiftLeft',
+  ultimate: 'KeyQ',
 };
 
 const SPECIAL_LABELS: Record<string, string> = {

@@ -5,6 +5,7 @@ import {
   DEFAULT_KEY_BINDINGS,
   isForbiddenBindingCode,
 } from './data/controls';
+import { PET_MAP } from './data/expansions';
 import type {
   AchievementId,
   CharacterId,
@@ -15,6 +16,7 @@ import type {
   MetaSaveData,
   MetaUpgradeId,
   MetaUpgradeMeta,
+  PetId,
   StageId,
 } from './types';
 
@@ -153,6 +155,8 @@ export function createEmptySave(): MetaSaveData {
     clearedStages: [],
     unlockedCharacters: ['default'],
     selectedCharacter: 'default',
+    unlockedPets: ['none'],
+    selectedPet: 'none',
     unlockedHats: ['none'],
     selectedHat: 'none',
     unlockedAchievements: [],
@@ -208,6 +212,14 @@ export class MetaStore {
       if (parsed.selectedCharacter && base.unlockedCharacters.includes(parsed.selectedCharacter)) {
         base.selectedCharacter = parsed.selectedCharacter;
       }
+      if (Array.isArray(parsed.unlockedPets)) {
+        const valid = parsed.unlockedPets.filter((p): p is PetId => p in PET_MAP);
+        if (!valid.includes('none')) valid.unshift('none');
+        base.unlockedPets = Array.from(new Set(valid));
+      }
+      if (parsed.selectedPet && base.unlockedPets.includes(parsed.selectedPet)) {
+        base.selectedPet = parsed.selectedPet;
+      }
       if (Array.isArray(parsed.unlockedHats)) {
         const valid = parsed.unlockedHats.filter((h): h is HatId => h in HAT_MAP);
         if (!valid.includes('none')) valid.unshift('none');
@@ -260,6 +272,7 @@ export class MetaStore {
       upgrades: { ...this.data.upgrades },
       clearedStages: [...this.data.clearedStages],
       unlockedCharacters: [...this.data.unlockedCharacters],
+      unlockedPets: [...this.data.unlockedPets],
       unlockedHats: [...this.data.unlockedHats],
       unlockedAchievements: [...this.data.unlockedAchievements],
       keyBindings: { ...this.data.keyBindings },
@@ -305,6 +318,28 @@ export class MetaStore {
   public selectCharacter(id: CharacterId): boolean {
     if (!this.data.unlockedCharacters.includes(id)) return false;
     this.data.selectedCharacter = id;
+    this.save();
+    return true;
+  }
+
+  public unlockPet(id: PetId): boolean {
+    if (this.data.unlockedPets.includes(id)) {
+      this.data.selectedPet = id;
+      this.save();
+      return true;
+    }
+    const meta = PET_MAP[id];
+    if (this.data.coins < meta.cost) return false;
+    this.data.coins -= meta.cost;
+    this.data.unlockedPets.push(id);
+    this.data.selectedPet = id;
+    this.save();
+    return true;
+  }
+
+  public selectPet(id: PetId): boolean {
+    if (!this.data.unlockedPets.includes(id)) return false;
+    this.data.selectedPet = id;
     this.save();
     return true;
   }

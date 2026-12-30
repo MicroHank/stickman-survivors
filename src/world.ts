@@ -152,6 +152,12 @@ function makeObstacle(
   if (kind === 'beaker') {
     return { id, kind, x: Math.round(x), y: Math.round(y), w: 46, h: 46, hp: 52, maxHp: 52, solid: true, fragile: true, hitFlash: 0, cooldown: 0, style };
   }
+  if (kind === 'extinguisher') {
+    return { id, kind, x: Math.round(x), y: Math.round(y), w: 44, h: 44, hp: 50, maxHp: 50, solid: true, fragile: true, hitFlash: 0, cooldown: 0, style };
+  }
+  if (kind === 'waxfloor') {
+    return { id, kind, x: Math.round(x), y: Math.round(y), w: 170, h: 100, hp: 99999, maxHp: 99999, solid: false, fragile: false, hitFlash: 0, cooldown: 0, style };
+  }
   // dustcan
   return { id, kind, x: Math.round(x), y: Math.round(y), w: 46, h: 46, hp: 48, maxHp: 48, solid: true, fragile: true, hitFlash: 0, cooldown: 0, style };
 }
@@ -187,35 +193,39 @@ export function createReplacementObstacle(
   const r = Math.random();
   let kind: ObstacleKind = 'desk';
   if (stageId === 'coop') {
-    kind = r < 0.3 ? 'vending' : r < 0.55 ? 'desk' : r < 0.72 ? 'watercooler' : r < 0.86 ? 'trashcan' : 'dustcan';
+    kind = r < 0.28 ? 'vending' : r < 0.48 ? 'desk' : r < 0.62 ? 'watercooler' : r < 0.74 ? 'extinguisher' : r < 0.86 ? 'trashcan' : 'dustcan';
   } else if (stageId === 'lab') {
-    kind = r < 0.28 ? 'alcohollamp' : r < 0.56 ? 'beaker' : r < 0.76 ? 'desk' : r < 0.88 ? 'dustcan' : 'watercooler';
+    kind = r < 0.25 ? 'alcohollamp' : r < 0.5 ? 'beaker' : r < 0.62 ? 'extinguisher' : r < 0.78 ? 'desk' : r < 0.89 ? 'dustcan' : 'watercooler';
   } else if (stageId === 'endless') {
     kind =
-      r < 0.22
+      r < 0.2
         ? 'desk'
-        : r < 0.36
+        : r < 0.32
           ? 'vending'
-          : r < 0.5
+          : r < 0.44
             ? 'alcohollamp'
-            : r < 0.64
+            : r < 0.56
               ? 'beaker'
-              : r < 0.78
-                ? 'dustcan'
-                : r < 0.9
-                  ? 'trashcan'
-                  : 'watercooler';
+              : r < 0.68
+                ? 'extinguisher'
+                : r < 0.8
+                  ? 'dustcan'
+                  : r < 0.9
+                    ? 'trashcan'
+                    : 'watercooler';
   } else {
     kind =
-      r < 0.34
+      r < 0.3
         ? 'desk'
-        : r < 0.52
+        : r < 0.46
           ? 'dustcan'
-          : r < 0.68
-            ? 'watercooler'
-            : r < 0.84
-              ? 'trashcan'
-              : 'bookshelf';
+          : r < 0.58
+            ? 'extinguisher'
+            : r < 0.72
+              ? 'watercooler'
+              : r < 0.86
+                ? 'trashcan'
+                : 'bookshelf';
   }
   const isFragile =
     kind === 'desk' ||
@@ -223,7 +233,8 @@ export function createReplacementObstacle(
     kind === 'watercooler' ||
     kind === 'vending' ||
     kind === 'alcohollamp' ||
-    kind === 'beaker';
+    kind === 'beaker' ||
+    kind === 'extinguisher';
   return makeObstacle(id, kind, x, y, style, isFragile);
 }
 
@@ -295,6 +306,8 @@ export function generateStageObstacles(stageId: StageId): MapObstacle[] {
     { kind: 'trashcan', count: 8, minGap: 115 },
     { kind: 'springpad', count: 7, minGap: 120 },
     { kind: 'dustcan', count: 8, minGap: 115 },
+    { kind: 'extinguisher', count: 6, minGap: 115 },
+    { kind: 'waxfloor', count: 5, minGap: 140 },
   ];
 
   if (stageId === 'coop') {
@@ -320,7 +333,8 @@ export function generateStageObstacles(stageId: StageId): MapObstacle[] {
         spec.kind === 'watercooler' ||
         spec.kind === 'vending' ||
         spec.kind === 'alcohollamp' ||
-        spec.kind === 'beaker';
+        spec.kind === 'beaker' ||
+        spec.kind === 'extinguisher';
       if (tryPush(spec.kind, x, y, spec.minGap, fragile)) {
         added++;
       }

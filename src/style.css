@@ -2064,3 +2064,165 @@ body,
   gap: 8px;
   margin-bottom: 14px;
 }
+
+/* Character Ultimate Skill Button */
+.hud-ult-btn {
+  pointer-events: auto;
+  position: absolute;
+  right: calc(204px + env(safe-area-inset-right));
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  border: 3px solid #1e293b;
+  background: rgba(252, 251, 247, 0.94);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-family: inherit;
+  touch-action: manipulation;
+  transition: transform 0.08s, border-color 0.15s, background 0.15s;
+}
+
+.hud-ult-btn:active {
+  transform: scale(0.93);
+}
+
+.hud-ult-btn.ready {
+  border-color: #ea580c;
+  background: #fff7ed;
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.28), 0 6px 18px rgba(234, 88, 12, 0.34);
+}
+
+.hud-ult-btn.dashing {
+  border-color: #eab308;
+  background: #fef08a;
+}
+
+.hud-ult-btn.cooling {
+  border-color: #64748b;
+  background: rgba(241, 245, 249, 0.9);
+}
+
+.ult-cd-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0%;
+  background: rgba(15, 23, 42, 0.36);
+  pointer-events: none;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .hud-ult-btn {
+    right: calc(106px + env(safe-area-inset-right));
+    bottom: calc(186px + env(safe-area-inset-bottom));
+    width: 74px;
+    height: 74px;
+  }
+}
+
+@media (max-height: 460px) and (pointer: coarse) {
+  .hud-ult-btn {
+    right: calc(180px + env(safe-area-inset-right));
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    width: 66px;
+    height: 66px;
+  }
+}
+
+/* Synergy, Perfect Dodge & Black Market HUD chips */
+.hud-passive-chip.synergy-chip {
+  background: linear-gradient(90deg, #fef08a, #bae6fd);
+  border-color: #0284c7;
+  color: #0f172a;
+}
+
+.hud-passive-chip.dodge-crit-chip {
+  background: #e0f2fe;
+  border-color: #0284c7;
+  color: #0369a1;
+}
+
+.hud-passive-chip.bm-chip {
+  background: #f3e8ff;
+  border-color: #9333ea;
+  color: #581c87;
+}
+
+/* Challenge Modifiers Strip */
+.challenge-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.challenge-chip {
+  border: 2px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
+  border-radius: 99px;
+  padding: 5px 11px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: transform 0.08s, border-color 0.12s, background 0.12s;
+}
+
+.challenge-chip span {
+  color: #b45309;
+  font-weight: 900;
+}
+
+.challenge-chip.active {
+  border-color: #dc2626;
+  background: #fef2f2;
+  color: #991b1b;
+  box-shadow: 0 2px 0 #dc2626;
+}
+
+.challenge-lock-tip {
+  margin: 4px 0 12px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1.5px dashed #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+/* Shop Character Ultimate text & Pets Grid */
+.char-ult-text {
+  font-size: 13px;
+  font-weight: 800;
+  color: #9a3412;
+  background: #fff7ed;
+  border: 1.5px solid #fdba74;
+  border-radius: 8px;
+  padding: 5px 8px;
+  margin-top: 4px;
+  line-height: 1.35;
+}
+
+.pet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .pet-grid {
+    grid-template-columns: 1fr;
+  }
+}

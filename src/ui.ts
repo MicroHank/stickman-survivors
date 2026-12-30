@@ -8,11 +8,28 @@ import {
   isForbiddenBindingCode,
 } from './data/controls';
 import { BOSS_MAP } from './data/enemies';
+import {
+  CHALLENGE_MODIFIERS,
+  CHARACTER_ULTIMATES,
+  getChallengeCoinBonusPct,
+  PETS,
+  SYNERGIES,
+  SYNERGY_MAP,
+} from './data/expansions';
 import { getNextStage, getPrevStage, isStageUnlocked, STAGES } from './data/stages';
 import { STARTER_WEAPON_IDS, WEAPON_MAP } from './data/weapons';
 import type { SurvivorEngine } from './engine';
 import { META_UPGRADES } from './meta';
-import type { CharacterId, ControlAction, HatId, HudSnapshot, StageId, WeaponId } from './types';
+import type {
+  ChallengeModId,
+  CharacterId,
+  ControlAction,
+  HatId,
+  HudSnapshot,
+  PetId,
+  StageId,
+  WeaponId,
+} from './types';
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -34,6 +51,7 @@ export class GameUI {
   private listeningAction: ControlAction | null = null;
   private settingsNotice = '';
   private keyCaptureHandler: ((e: KeyboardEvent) => void) | null = null;
+  private selectedMods: ChallengeModId[] = [];
 
   private hudLayer!: HTMLElement;
   private xpFill!: HTMLElement;
@@ -64,6 +82,11 @@ export class GameUI {
   private jumpOverlay!: HTMLElement;
   private jumpLabel!: HTMLElement;
   private jumpKeyEl!: HTMLElement;
+  private ultBtn!: HTMLButtonElement;
+  private ultOverlay!: HTMLElement;
+  private ultIconEl!: HTMLElement;
+  private ultLabel!: HTMLElement;
+  private ultKeyEl!: HTMLElement;
   private modalLayer!: HTMLElement;
   private weaponSlotKey = '';
   private passiveKey = '';
@@ -114,6 +137,12 @@ export class GameUI {
       <div class="hud-boss-intro" hidden></div>
       <div class="hud-ach-toast" hidden></div>
       <div class="hud-weapon-dock"></div>
+      <button type="button" class="hud-ult-btn ready" aria-label="角色大招">
+        <div class="ult-cd-overlay"></div>
+        <span class="dash-icon ult-icon">🌪️</span>
+        <span class="dash-label ult-label">大招</span>
+        <span class="dash-key ult-key">Q</span>
+      </button>
       <button type="button" class="hud-jump-btn ready" aria-label="跳躍技能">
         <div class="jump-cd-overlay"></div>
         <span class="dash-icon">🦘</span>
@@ -156,6 +185,17 @@ export class GameUI {
     this.jumpOverlay = this.hudLayer.querySelector('.jump-cd-overlay')!;
     this.jumpLabel = this.jumpBtn.querySelector('.dash-label')!;
     this.jumpKeyEl = this.jumpBtn.querySelector('.dash-key')!;
+    this.ultBtn = this.hudLayer.querySelector('.hud-ult-btn')!;
+    this.ultOverlay = this.hudLayer.querySelector('.ult-cd-overlay')!;
+    this.ultIconEl = this.hudLayer.querySelector('.ult-icon')!;
+    this.ultLabel = this.hudLayer.querySelector('.ult-label')!;
+    this.ultKeyEl = this.hudLayer.querySelector('.ult-key')!;
+
+    this.ultBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine.triggerUltimate();
+    });
 
     this.jumpBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -203,6 +243,7 @@ export class GameUI {
     this.muteBtn.textContent = snap.muted ? '🔇' : '🔊';
     this.dashKeyEl.textContent = formatKeyCode(snap.meta.keyBindings.dash);
     this.jumpKeyEl.textContent = formatKeyCode(snap.meta.keyBindings.jump);
+    this.ultKeyEl.textContent = formatKeyCode(snap.meta.keyBindings.ultimate);
 
     if (inGame) {
       const xpPct = Math.min(100, (snap.player.xp / Math.max(1, snap.player.xpToNext)) * 100);
@@ -289,12 +330,32 @@ export class GameUI {
         this.achToast.innerHTML = '';
       }
 
-      const pKey = snap.passives.map((p) => `${p.id}:${p.level}`).join(',');
+      const pKey =
+        snap.passives.map((p) => `${p.id}:${p.level}`).join(',') +
+        '|' +
+        snap.activeSynergies.join(',') +
+        '|' +
+        (snap.perfectDodgeCrit ? '1' : '0') +
+        '|' +
+        (snap.blackMarket ? 'bm' : '0');
       if (pKey !== this.passiveKey) {
         this.passiveKey = pKey;
-        this.passiveRow.innerHTML = snap.passives
+        const pHtml = snap.passives
           .map((p) => `<span class="hud-passive-chip" title="${p.name}">${p.icon} Lv.${p.level}</span>`)
           .join('');
+        const sHtml = snap.activeSynergies
+          .map((sid) => {
+            const sm = SYNERGY_MAP[sid];
+            return `<span class="hud-passive-chip synergy-chip" title="${sm.desc}">${sm.icon} ${sm.name}</span>`;
+          })
+          .join('');
+        const dodgeHtml = snap.perfectDodgeCrit
+          ? '<span class="hud-passive-chip dodge-crit-chip">⚡ 必爆擊</span>'
+          : '';
+        const bmHtml = snap.blackMarket
+          ? '<span class="hud-passive-chip bm-chip">🕶️ 黑市營業中</span>'
+          : '';
+        this.passiveRow.innerHTML = pHtml + sHtml + dodgeHtml + bmHtml;
       }
 
       const wKey = snap.weapons.map((w) => `${w.id}:${w.level}:${w.evolved ? 1 : 0}`).join(',');
@@ -367,6 +428,23 @@ export class GameUI {
       } else {
         this.jumpOverlay.style.height = '0%';
         this.jumpLabel.textContent = '跳躍';
+      }
+
+      const u = snap.ultimate;
+      this.ultIconEl.textContent = u.icon;
+      this.ultBtn.classList.toggle('dashing', u.activeTimer > 0);
+      this.ultBtn.classList.toggle('ready', u.activeTimer <= 0 && u.cooldown <= 0.05);
+      this.ultBtn.classList.toggle('cooling', u.activeTimer <= 0 && u.cooldown > 0.05);
+      if (u.activeTimer > 0) {
+        this.ultOverlay.style.height = '0%';
+        this.ultLabel.textContent = '施放中';
+      } else if (u.cooldown > 0.05) {
+        const pct = Math.min(100, (u.cooldown / Math.max(0.1, u.maxCooldown)) * 100);
+        this.ultOverlay.style.height = `${pct.toFixed(0)}%`;
+        this.ultLabel.textContent = `${Math.ceil(u.cooldown)}s`;
+      } else {
+        this.ultOverlay.style.height = '0%';
+        this.ultLabel.textContent = '大招';
       }
     }
 
@@ -487,6 +565,16 @@ export class GameUI {
 
     const kb = snap.meta.keyBindings;
     const moveKeysTip = `${formatKeyCode(kb.up)}/${formatKeyCode(kb.down)}/${formatKeyCode(kb.left)}/${formatKeyCode(kb.right)}`;
+    const modsUnlocked = clearedNormalCount >= 1;
+    if (!modsUnlocked) this.selectedMods = [];
+    const totalBonusPct = getChallengeCoinBonusPct(this.selectedMods);
+    const modsHtml = modsUnlocked
+      ? `<div class="section-label">🔥 重修班挑戰詞條（可複選換取額外文具幣${totalBonusPct > 0 ? ` · 合計 +${totalBonusPct}% 🪙` : ''}）</div>
+         <div class="challenge-strip">${CHALLENGE_MODIFIERS.map((m) => {
+           const active = this.selectedMods.includes(m.id);
+           return `<button type="button" class="challenge-chip ${active ? 'active' : ''}" data-mod="${m.id}" title="${m.desc}">${m.icon} ${m.name} <span>+${m.coinBonusPct}%</span></button>`;
+         }).join('')}</div>`
+      : `<div class="challenge-lock-tip">🔒 通關任意 1 關後解鎖「🔥 重修班高難度挑戰詞條」</div>`;
 
     card.innerHTML = `
       <div class="menu-header-bar">
@@ -498,15 +586,28 @@ export class GameUI {
         </div>
       </div>
       <h1>✏️ 火柴人倖存者</h1>
-      <p class="menu-sub">10 把文具武器 × Lv.6 超進化寶箱 × 6 位校園角色 × 7 大關卡與無盡模式！</p>
+      <p class="menu-sub">11 把文具武器 × 套裝羈絆 × 角色大招 × 校園跟班 × 魔王二階段狂暴！</p>
       <div class="section-label">選擇校園角色（點鎖定角色可直接解鎖）</div>
       <div class="char-mini-grid">${charsHtml}</div>
       ${starterSection}
       <div class="section-label">選擇關卡（通關後依序解鎖下一關 · 已通關 ${clearedNormalCount}/6 關）</div>
       <div class="stage-grid">${stagesHtml}</div>
+      ${modsHtml}
       <button type="button" class="primary-btn start-btn">🚀 開始挑戰</button>
-      <div class="controls-tip">⌨️ ${moveKeysTip} 移動 · ${formatKeyCode(kb.dash)} 滑行 · ${formatKeyCode(kb.jump)} 跳躍 · 📱 左下搖桿 / 右下雙鈕 · ⏸ Esc 暫停</div>
+      <div class="controls-tip">⌨️ ${moveKeysTip} 移動 · ${formatKeyCode(kb.dash)} 滑行 · ${formatKeyCode(kb.jump)} 跳躍 · ${formatKeyCode(kb.ultimate)} 大招 · 📱 左下搖桿 / 右下三鈕 · ⏸ Esc 暫停</div>
     `;
+
+    card.querySelectorAll('.challenge-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mid = btn.getAttribute('data-mod') as ChallengeModId;
+        if (this.selectedMods.includes(mid)) {
+          this.selectedMods = this.selectedMods.filter((x) => x !== mid);
+        } else {
+          this.selectedMods.push(mid);
+        }
+        this.renderModal({ ...snap, meta: this.engine.meta.getData() });
+      });
+    });
 
     card.querySelector('.settings-open-btn')?.addEventListener('click', () => {
       this.settingsNotice = '';
@@ -565,7 +666,7 @@ export class GameUI {
         snap.meta.selectedCharacter === 'default'
           ? this.selectedStarter
           : CHARACTER_MAP[snap.meta.selectedCharacter].starterWeapon;
-      this.engine.startNewGame(this.selectedStage, starter);
+      this.engine.startNewGame(this.selectedStage, starter, this.selectedMods);
     });
 
     this.modalLayer.appendChild(card);
@@ -579,7 +680,7 @@ export class GameUI {
     const tabsHtml = `
       <div class="shop-tabs">
         <button type="button" class="shop-tab ${this.shopTab === 'upgrades' ? 'active' : ''}" data-tab="upgrades">🛒 屬性強化</button>
-        <button type="button" class="shop-tab ${this.shopTab === 'characters' ? 'active' : ''}" data-tab="characters">🎒 校園角色</button>
+        <button type="button" class="shop-tab ${this.shopTab === 'characters' ? 'active' : ''}" data-tab="characters">🎒 角色與跟班</button>
         <button type="button" class="shop-tab ${this.shopTab === 'achievements' ? 'active' : ''}" data-tab="achievements">🏆 成就與頭飾 (${snap.meta.unlockedAchievements.length}/${ACHIEVEMENTS.length})</button>
       </div>`;
 
@@ -636,11 +737,32 @@ export class GameUI {
           <button type="button" class="danger-sm-btn hard-reset-btn">🗑️ 全部重置存檔</button>
         </div>`;
     } else if (this.shopTab === 'characters') {
+      const petsHtml = PETS.map((pet) => {
+        const owned = snap.meta.unlockedPets.includes(pet.id);
+        const selected = snap.meta.selectedPet === pet.id;
+        const canBuy = !owned && snap.meta.coins >= pet.cost;
+        return `
+          <div class="meta-item char-shop-card ${selected ? 'selected' : ''}">
+            <div class="meta-item-head">
+              <span class="meta-icon">${pet.icon}</span>
+              <div class="meta-info">
+                <div class="meta-name">${pet.name}</div>
+                <div class="meta-desc">${pet.desc}</div>
+              </div>
+            </div>
+            <button type="button" class="meta-buy-btn ${owned ? 'max' : ''}" data-pet-action="${pet.id}" ${owned || canBuy ? '' : 'disabled'}>
+              ${selected ? '✓ 攜帶中' : owned ? '點擊攜帶' : `解鎖 ${pet.cost} 🪙`}
+            </button>
+          </div>`;
+      }).join('');
+
       bodyHtml = `
+        <div class="section-label">🎒 校園角色（含主動大招）</div>
         <div class="meta-grid">${CHARACTERS.map((ch) => {
           const owned = snap.meta.unlockedCharacters.includes(ch.id);
           const selected = snap.meta.selectedCharacter === ch.id;
           const canBuy = !owned && snap.meta.coins >= ch.cost;
+          const ult = CHARACTER_ULTIMATES[ch.id];
           return `
             <div class="meta-item char-shop-card ${selected ? 'selected' : ''}">
               <div class="meta-item-head">
@@ -651,11 +773,14 @@ export class GameUI {
                 </div>
               </div>
               <div class="char-perk-text">${ch.perkDesc}</div>
+              <div class="char-ult-text">🔥 大招「${ult.icon} ${ult.name}」：${ult.desc}</div>
               <button type="button" class="meta-buy-btn ${owned ? 'max' : ''}" data-char-action="${ch.id}" ${owned || canBuy ? '' : 'disabled'}>
                 ${selected ? '✓ 使用中' : owned ? '切換使用' : `解鎖 ${ch.cost} 🪙`}
               </button>
             </div>`;
-        }).join('')}</div>`;
+        }).join('')}</div>
+        <div class="section-label">🐾 校園跟班（場上自動協助戰鬥／拾取／清彈）</div>
+        <div class="pet-grid">${petsHtml}</div>`;
     } else {
       const hatsHtml = HATS.map((h) => {
         const unlocked = snap.meta.unlockedHats.includes(h.id);
@@ -736,6 +861,18 @@ export class GameUI {
       });
     });
 
+    card.querySelectorAll('[data-pet-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pid = btn.getAttribute('data-pet-action') as PetId;
+        if (snap.meta.unlockedPets.includes(pid)) {
+          this.engine.selectPet(pid);
+          this.shopNotice = pid === 'none' ? '已取消攜帶跟班。' : `🐾 已攜帶校園跟班！`;
+        } else if (this.engine.unlockPet(pid)) {
+          this.shopNotice = '🎉 成功解鎖並攜帶新跟班！';
+        }
+      });
+    });
+
     card.querySelectorAll('[data-hat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const hid = btn.getAttribute('data-hat') as HatId;
@@ -779,8 +916,19 @@ export class GameUI {
       <h2>選擇一項強化（可按 ${isFour ? '1 / 2 / 3 / 4' : '1 / 2 / 3'}）</h2>
       <div class="upgrade-grid ${isFour ? 'cols-4' : ''}">
         ${snap.levelUpChoices
-          .map(
-            (c, idx) => `
+          .map((c, idx) => {
+            let synHint = '';
+            if (c.category === 'weapon' && c.isNew) {
+              const ownedIds = new Set(snap.weapons.map((w) => w.id));
+              for (const syn of SYNERGIES) {
+                if (syn.weapons.includes(c.id as WeaponId) && syn.weapons.some((w) => ownedIds.has(w))) {
+                  synHint = `🤝 湊齊可觸發「${syn.icon} ${syn.name}」`;
+                  break;
+                }
+              }
+            }
+            const combinedHint = [c.evoHint, synHint].filter(Boolean).join('<br/>');
+            return `
             <button type="button" class="upgrade-card" data-idx="${idx}" style="--accent:${c.accent}">
               <div class="up-top">
                 <span class="up-key">${idx + 1}</span>
@@ -790,9 +938,9 @@ export class GameUI {
               <div class="up-name">${c.name}</div>
               <div class="up-cat">${c.category === 'weapon' ? '文具武器' : '被動數值'}</div>
               <div class="up-desc">${c.desc}</div>
-              ${c.evoHint ? `<div class="up-evo-hint">${c.evoHint}</div>` : ''}
-            </button>`
-          )
+              ${combinedHint ? `<div class="up-evo-hint">${combinedHint}</div>` : ''}
+            </button>`;
+          })
           .join('')}
       </div>
     `;
@@ -1002,7 +1150,7 @@ export class GameUI {
         snap.characterId === 'default'
           ? this.selectedStarter
           : CHARACTER_MAP[snap.characterId].starterWeapon;
-      this.engine.startNewGame(snap.stage.id, starter);
+      this.engine.startNewGame(snap.stage.id, starter, snap.activeChallengeMods);
     });
     card.querySelector('.home-btn')!.addEventListener('click', () => this.engine.returnToMenu());
     this.modalLayer.appendChild(card);
@@ -1106,7 +1254,7 @@ export class GameUI {
           snap.characterId === 'default'
             ? this.selectedStarter
             : CHARACTER_MAP[snap.characterId].starterWeapon;
-        this.engine.startNewGame(nextStage.id, starter);
+        this.engine.startNewGame(nextStage.id, starter, snap.activeChallengeMods);
       });
     }
     card.querySelector('.shop-btn')!.addEventListener('click', () => {
@@ -1118,7 +1266,7 @@ export class GameUI {
         snap.characterId === 'default'
           ? this.selectedStarter
           : CHARACTER_MAP[snap.characterId].starterWeapon;
-      this.engine.startNewGame(snap.stage.id, starter);
+      this.engine.startNewGame(snap.stage.id, starter, snap.activeChallengeMods);
     });
     card.querySelector('.home-btn')!.addEventListener('click', () => {
       this.engine.returnToMenu();

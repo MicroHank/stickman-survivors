@@ -3,6 +3,8 @@ import {
   WORLD_H,
   WORLD_W,
   type BeamTelegraph,
+  type BlackMarketState,
+  type BookDropFx,
   type BossKind,
   type CampusEventState,
   type CharacterId,
@@ -19,6 +21,7 @@ import {
   type LightningFx,
   type MapObstacle,
   type Particle,
+  type PetEntityState,
   type Pickup,
   type PlayerState,
   type Projectile,
@@ -81,6 +84,11 @@ export interface RenderState {
   landmarks: WorldLandmark[];
   joystick: JoystickState;
   isMenu: boolean;
+  pet: PetEntityState;
+  blackMarket: BlackMarketState | null;
+  bookDrops: BookDropFx[];
+  ultActiveTimer: number;
+  perfectDodgeCrit: boolean;
 }
 
 function drawStageBackground(
@@ -1297,6 +1305,36 @@ function drawSingleObstacle25D(g: CanvasRenderingContext2D, d: MapObstacle, time
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText('🧪', cx, baseY - 13);
+  } else if (d.kind === 'extinguisher') {
+    const cx = d.x + d.w / 2;
+    const baseY = d.y + d.h - 4;
+    const r = d.w * 0.4;
+    g.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    g.beginPath();
+    g.ellipse(cx + 6, baseY + 2, r * 1.1, 8, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = flash ? '#fef08a' : '#dc2626';
+    g.strokeStyle = '#7f1d1d';
+    g.lineWidth = 2.4;
+    g.beginPath();
+    g.roundRect(cx - r, baseY - 30, r * 2, 30, 8);
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#f8fafc';
+    g.fillRect(cx - r + 2, baseY - 18, r * 2 - 4, 8);
+    g.strokeStyle = '#0f172a';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(cx, baseY - 30);
+    g.lineTo(cx, baseY - 36);
+    g.lineTo(cx + 12, baseY - 34);
+    g.stroke();
+    g.font = '14px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('❄️', cx, baseY - 14);
+  } else if (d.kind === 'waxfloor') {
+    return;
   } else {
     // dustcan (3D red explosive drum)
     const cx = d.x + d.w / 2;
@@ -1430,25 +1468,129 @@ export function renderGameFrame(
     g.restore();
   }
 
-  // Floor hazard zones (fire & acid)
+  // Floor hazard zones (fire, acid & frost)
   for (const hz of state.hazardZones) {
     if (hz.x < camX - hz.radius || hz.x > camX + worldViewW + hz.radius) continue;
     const alpha = Math.min(1, hz.life / Math.min(0.8, hz.maxLife));
     const pulse = Math.sin(state.time * 8 + hz.x) * 6;
     g.save();
-    g.globalAlpha = alpha * (hz.kind === 'fire' ? 0.36 : 0.34);
-    g.fillStyle = hz.kind === 'fire' ? '#f97316' : '#2dd4bf';
+    g.globalAlpha = alpha * (hz.kind === 'fire' ? 0.36 : hz.kind === 'frost' ? 0.38 : 0.34);
+    g.fillStyle = hz.kind === 'fire' ? '#f97316' : hz.kind === 'frost' ? '#38bdf8' : '#2dd4bf';
     g.beginPath();
     g.ellipse(hz.x, hz.y, hz.radius + pulse, (hz.radius + pulse) * 0.78, 0, 0, Math.PI * 2);
     g.fill();
     g.globalAlpha = alpha * 0.85;
-    g.strokeStyle = hz.hurtsPlayer ? '#ef4444' : hz.kind === 'fire' ? '#fef08a' : '#99f6e4';
+    g.strokeStyle = hz.hurtsPlayer
+      ? '#ef4444'
+      : hz.kind === 'fire'
+        ? '#fef08a'
+        : hz.kind === 'frost'
+          ? '#e0f2fe'
+          : '#99f6e4';
     g.lineWidth = hz.hurtsPlayer ? 3.5 : 2.5;
     g.stroke();
     g.font = '20px system-ui, sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(hz.kind === 'fire' ? '🔥' : '🧪', hz.x, hz.y);
+    g.fillText(hz.kind === 'fire' ? '🔥' : hz.kind === 'frost' ? '❄️' : '🧪', hz.x, hz.y);
+    g.restore();
+  }
+
+  // Waxed slippery floors
+  for (const ob of state.obstacles) {
+    if (ob.kind !== 'waxfloor') continue;
+    if (ob.x + ob.w < camX - 40 || ob.x > camX + worldViewW + 40 || ob.y + ob.h < camY - 40 || ob.y > camY + worldViewH + 40) continue;
+    g.save();
+    g.fillStyle = 'rgba(125, 211, 252, 0.24)';
+    g.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+    g.lineWidth = 2.5;
+    g.setLineDash([10, 6]);
+    g.beginPath();
+    g.roundRect(ob.x, ob.y, ob.w, ob.h, 14);
+    g.fill();
+    g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    g.beginPath();
+    g.moveTo(ob.x + 22, ob.y + 4);
+    g.lineTo(ob.x + 58, ob.y + 4);
+    g.lineTo(ob.x + 30, ob.y + ob.h - 4);
+    g.lineTo(ob.x + 6, ob.y + ob.h - 4);
+    g.closePath();
+    g.fill();
+    g.fillStyle = stage.darkTheme ? '#e0f2fe' : '#0369a1';
+    g.font = '900 13px "Microsoft JhengHei", system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('✨ 剛打蠟很滑', ob.x + ob.w / 2, ob.y + ob.h / 2 + 4);
+    g.restore();
+  }
+
+  // Black Market Vendor Cart & 3 floor purchase pads
+  if (state.blackMarket) {
+    const bm = state.blackMarket;
+    g.save();
+    g.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    g.beginPath();
+    g.ellipse(bm.x, bm.y + 16, 46, 14, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#3b0764';
+    g.strokeStyle = '#c084fc';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.roundRect(bm.x - 34, bm.y - 26, 68, 38, 9);
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#fef08a';
+    g.font = '900 12px "Microsoft JhengHei", system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText(`🕶️ 黑市 ${Math.ceil(bm.timeLeft)}s`, bm.x, bm.y - 34);
+    g.font = '24px system-ui, sans-serif';
+    g.textBaseline = 'middle';
+    g.fillText('🛒', bm.x, bm.y - 6);
+
+    for (const offer of bm.offers) {
+      const ox = bm.x + offer.offsetX;
+      const oy = bm.y + offer.offsetY;
+      g.globalAlpha = offer.bought ? 0.35 : 0.96;
+      g.fillStyle = offer.bought ? '#334155' : 'rgba(88, 28, 135, 0.85)';
+      g.strokeStyle = offer.bought ? '#64748b' : '#facc15';
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.arc(ox, oy, 28, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#ffffff';
+      g.font = '18px system-ui, sans-serif';
+      g.fillText(offer.icon, ox, oy - 7);
+      g.font = '900 11px "Microsoft JhengHei", system-ui, sans-serif';
+      g.fillStyle = offer.bought ? '#cbd5e1' : '#fef08a';
+      g.fillText(offer.bought ? '✓ 已購' : `${offer.cost}🪙`, ox, oy + 12);
+      g.fillStyle = '#f8fafc';
+      g.fillText(offer.name, ox, oy + 38);
+    }
+    g.restore();
+  }
+
+  // Nerd Ultimate: Falling giant textbook landing indicators
+  for (const bd of state.bookDrops) {
+    if (bd.impacted) continue;
+    const prog = 1 - Math.max(0, bd.delay / Math.max(0.01, bd.maxDelay));
+    g.save();
+    g.strokeStyle = 'rgba(239, 68, 68, 0.78)';
+    g.fillStyle = 'rgba(239, 68, 68, 0.14)';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(bd.x, bd.y, bd.radius, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.beginPath();
+    g.arc(bd.x, bd.y, bd.radius * prog, 0, Math.PI * 2);
+    g.stroke();
+    const fallY = bd.y - (1 - prog) * 380;
+    g.font = '56px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('📘', bd.x, fallY);
     g.restore();
   }
 
@@ -1744,6 +1886,37 @@ export function renderGameFrame(
     depthItems.push({
       sortY: e.y + 18 * scale,
       draw: () => {
+        // Boss Phase 2 rage aura
+        if (e.isBoss && e.phase2) {
+          g.save();
+          const pr = e.radius + 14 + Math.sin(state.time * 14) * 5;
+          g.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+          g.lineWidth = 4.5;
+          g.beginPath();
+          g.arc(e.x, e.y - e.hopZ, pr, 0, Math.PI * 2);
+          g.stroke();
+          g.restore();
+        }
+        // Mutant elite indicator rings
+        if (e.eliteVariant === 'splitter') {
+          g.save();
+          g.strokeStyle = 'rgba(248, 250, 252, 0.85)';
+          g.lineWidth = 3;
+          g.setLineDash([6, 5]);
+          g.beginPath();
+          g.arc(e.x, e.y - e.hopZ, e.radius + 8, state.time * 2, state.time * 2 + Math.PI * 2);
+          g.stroke();
+          g.restore();
+        } else if (e.eliteVariant === 'pressure') {
+          g.save();
+          g.strokeStyle = 'rgba(220, 38, 38, 0.72)';
+          g.lineWidth = 3.5;
+          g.beginPath();
+          g.arc(e.x, e.y - e.hopZ, e.radius + 9 + Math.sin(state.time * 10) * 3, 0, Math.PI * 2);
+          g.stroke();
+          g.restore();
+        }
+
         drawStickmanFigure(
           g,
           e.x,
@@ -1791,6 +1964,46 @@ export function renderGameFrame(
             g.textBaseline = 'middle';
             g.fillText('⭐', sx, oy);
           }
+          g.restore();
+        }
+
+        if (e.eliteVariant === 'shield') {
+          g.save();
+          g.translate(e.x + e.facing * (e.radius * 0.72), e.y - e.hopZ - 4);
+          g.fillStyle = '#92400e';
+          g.strokeStyle = '#facc15';
+          g.lineWidth = 2.6;
+          g.beginPath();
+          g.roundRect(-7, -20, 14, 40, 4);
+          g.fill();
+          g.stroke();
+          g.fillStyle = '#1e293b';
+          g.fillRect(e.facing > 0 ? 1 : -5, -18, 4, 36);
+          g.restore();
+        } else if (e.eliteVariant === 'pressure') {
+          g.save();
+          g.font = '18px system-ui, sans-serif';
+          g.textAlign = 'center';
+          g.fillText('💢', e.x + e.radius * 0.55, e.y - e.radius - 14 - e.hopZ);
+          g.restore();
+        }
+
+        if (e.frozenTimer && e.frozenTimer > 0) {
+          g.save();
+          g.fillStyle = 'rgba(125, 211, 252, 0.45)';
+          g.strokeStyle = '#e0f2fe';
+          g.lineWidth = 2.2;
+          g.beginPath();
+          g.roundRect(e.x - e.radius - 3, e.y - e.radius - 16 - e.hopZ, e.radius * 2 + 6, e.radius * 2 + 24, 6);
+          g.fill();
+          g.stroke();
+          g.restore();
+        }
+        if (e.confusedTimer && e.confusedTimer > 0) {
+          g.save();
+          g.font = '16px system-ui, sans-serif';
+          g.textAlign = 'center';
+          g.fillText('🪙💫', e.x, e.y - e.radius - 26 - e.hopZ + Math.sin(state.time * 10) * 3);
           g.restore();
         }
 
@@ -1880,6 +2093,25 @@ export function renderGameFrame(
         g.stroke();
         g.restore();
       }
+      if (state.perfectDodgeCrit) {
+        g.save();
+        g.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+        g.lineWidth = 3;
+        g.setLineDash([6, 4]);
+        g.beginPath();
+        g.arc(px, py - player.jumpZ, 30, state.time * 6, state.time * 6 + Math.PI * 2);
+        g.stroke();
+        g.restore();
+      }
+      if (state.ultActiveTimer > 0) {
+        g.save();
+        g.strokeStyle = 'rgba(249, 115, 22, 0.85)';
+        g.lineWidth = 5;
+        g.beginPath();
+        g.arc(px, py - player.jumpZ, 34 + Math.sin(state.time * 20) * 4, 0, Math.PI * 2);
+        g.stroke();
+        g.restore();
+      }
       drawStickmanFigure(
         g,
         px,
@@ -1926,6 +2158,52 @@ export function renderGameFrame(
       }
     },
   });
+
+  // Campus Pet Companion in depth sort
+  if (!state.isMenu && state.pet.id !== 'none') {
+    const pt = state.pet;
+    depthItems.push({
+      sortY: pt.y + 14,
+      draw: () => {
+        const bob = Math.sin(pt.animPhase) * 3;
+        g.save();
+        g.fillStyle = 'rgba(15, 23, 42, 0.2)';
+        g.beginPath();
+        g.ellipse(pt.x, pt.y + 10, 12, 4.5, 0, 0, Math.PI * 2);
+        g.fill();
+        g.translate(pt.x, pt.y + bob);
+        g.scale(pt.facing, 1);
+        g.font = '24px system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        if (pt.id === 'dog') {
+          g.fillText('🐕', 0, -2);
+        } else if (pt.id === 'paperplane') {
+          g.fillStyle = '#f8fafc';
+          g.strokeStyle = '#0284c7';
+          g.lineWidth = 2.2;
+          g.beginPath();
+          g.moveTo(14, 0);
+          g.lineTo(-12, -9);
+          g.lineTo(-7, 0);
+          g.lineTo(-12, 9);
+          g.closePath();
+          g.fill();
+          g.stroke();
+        } else {
+          g.fillStyle = '#fdf2f8';
+          g.strokeStyle = '#ec4899';
+          g.lineWidth = 2;
+          g.beginPath();
+          g.arc(0, -2, 11, 0, Math.PI * 2);
+          g.fill();
+          g.stroke();
+          g.fillText('🧚', 0, -2);
+        }
+        g.restore();
+      },
+    });
+  }
 
   depthItems.sort((a, b) => a.sortY - b.sortY);
   for (const item of depthItems) item.draw();
@@ -2169,6 +2447,16 @@ export function renderGameFrame(
       g.closePath();
       g.fill();
       g.stroke();
+    } else if (p.kind === 'swordwave') {
+      g.strokeStyle = '#fef08a';
+      g.fillStyle = 'rgba(250, 204, 21, 0.6)';
+      g.lineWidth = 4;
+      g.beginPath();
+      g.arc(-6, 0, p.radius, -1.05, 1.05);
+      g.arc(-14, 0, p.radius * 0.85, 0.95, -0.95, true);
+      g.closePath();
+      g.fill();
+      g.stroke();
     } else if (p.kind === 'ruler') {
       g.fillStyle = p.evolved ? '#facc15' : '#5eead4';
       g.strokeStyle = p.evolved ? '#92400e' : '#0f766e';
@@ -2347,6 +2635,33 @@ export function renderGameFrame(
 
   g.restore();
 
+  // Classroom Blackout Event flashlight overlay + glowing enemy eyes!
+  if (!state.isMenu && state.campusEvent?.kind === 'blackout') {
+    const px = (player.x - camX) * zoom;
+    const py = (player.y - camY) * zoom;
+    const darkGrad = g.createRadialGradient(px, py, 145 * zoom, px, py, 290 * zoom);
+    darkGrad.addColorStop(0, 'rgba(2, 6, 23, 0)');
+    darkGrad.addColorStop(0.55, 'rgba(2, 6, 23, 0.72)');
+    darkGrad.addColorStop(1, 'rgba(2, 6, 23, 0.92)');
+    g.fillStyle = darkGrad;
+    g.fillRect(0, 0, viewW, viewH);
+
+    // Glowing red eyes for enemies lurking in the dark
+    for (const e of state.enemies) {
+      const ex = (e.x - camX) * zoom;
+      const ey = (e.y - e.hopZ - camY) * zoom - 8 * zoom;
+      if (ex < -20 || ex > viewW + 20 || ey < -20 || ey > viewH + 20) continue;
+      if (Math.hypot(ex - px, ey - py) < 135 * zoom) continue;
+      const eyeR = e.isBoss ? 4.5 : 2.6;
+      const gap = e.isBoss ? 7 : 4;
+      g.fillStyle = e.isBoss ? '#facc15' : '#ef4444';
+      g.beginPath();
+      g.arc(ex - gap, ey, eyeR, 0, Math.PI * 2);
+      g.arc(ex + gap, ey, eyeR, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+
   // Subtle screen-space 2.5D lighting vignette (warm top-left, cool soft edge shade)
   if (!state.isMenu) {
     const vig = g.createRadialGradient(
@@ -2452,6 +2767,8 @@ function drawMinimap(
     else if (ob.kind === 'vending') g.fillStyle = 'rgba(236, 72, 153, 0.9)';
     else if (ob.kind === 'alcohollamp') g.fillStyle = 'rgba(249, 115, 22, 0.9)';
     else if (ob.kind === 'beaker') g.fillStyle = 'rgba(45, 212, 191, 0.9)';
+    else if (ob.kind === 'extinguisher') g.fillStyle = 'rgba(220, 38, 38, 0.92)';
+    else if (ob.kind === 'waxfloor') g.fillStyle = 'rgba(125, 211, 252, 0.6)';
     else g.fillStyle = ob.fragile ? 'rgba(250, 204, 21, 0.7)' : 'rgba(180, 83, 9, 0.6)';
     g.fillRect(mx + ob.x * sx, my + ob.y * sy, Math.max(2, ob.w * sx), Math.max(1.8, ob.h * sy));
   }
@@ -2476,6 +2793,13 @@ function drawMinimap(
     const ct = state.campusEvent.lunchCart;
     g.fillStyle = '#fb923c';
     g.fillRect(mx + ct.x * sx - 3.5, my + ct.y * sy - 3.5, 7, 7);
+  }
+  if (state.blackMarket) {
+    const bm = state.blackMarket;
+    g.fillStyle = '#c084fc';
+    g.beginPath();
+    g.arc(mx + bm.x * sx, my + bm.y * sy, 4.2, 0, Math.PI * 2);
+    g.fill();
   }
 
   for (const e of state.enemies) {

@@ -3,6 +3,13 @@ import { ACHIEVEMENT_MAP } from './data/achievements';
 import { CHARACTER_MAP } from './data/characters';
 import { DEFAULT_KEY_BINDINGS } from './data/controls';
 import { BOSS_MAP, ENEMY_MAP } from './data/enemies';
+import {
+  CHARACTER_ULTIMATES,
+  ELITE_VARIANT_MAP,
+  getActiveSynergies,
+  getChallengeCoinBonusPct,
+  SYNERGY_MAP,
+} from './data/expansions';
 import { ALL_PASSIVE_IDS, PASSIVE_MAP } from './data/passives';
 import { isStageUnlocked, STAGE_MAP } from './data/stages';
 import { ALL_WEAPON_IDS, WEAPON_MAP } from './data/weapons';
@@ -15,13 +22,17 @@ import {
   WORLD_W,
   type AchievementId,
   type BeamTelegraph,
+  type BlackMarketState,
+  type BookDropFx,
   type BossKind,
   type CampusEventKind,
   type CampusEventState,
+  type ChallengeModId,
   type CharacterId,
   type ChestReward,
   type ControlAction,
   type DashGhost,
+  type EliteVariant,
   type Enemy,
   type EnemyBullet,
   type EnemyKind,
@@ -42,6 +53,8 @@ import {
   type PassiveId,
   type PassiveSlot,
   type PendingBlast,
+  type PetEntityState,
+  type PetId,
   type Pickup,
   type PlayerState,
   type Projectile,
@@ -49,6 +62,7 @@ import {
   type SlashFx,
   type StageId,
   type StageMeta,
+  type SynergyId,
   type TapeTrap,
   type UpgradeOption,
   type WaterZone,
@@ -219,6 +233,32 @@ export class SurvivorEngine {
     timer: number;
   } | null = null;
 
+  // Expansion systems (Synergies, Perfect Dodge, Ultimates, Pets, Black Market, Challenge Mods, Elites)
+  private activeChallengeMods: ChallengeModId[] = [];
+  private activeSynergies: SynergyId[] = [];
+  private synergyGeoTimer = 14;
+  private synergyScholarTimer = 15;
+  private bladeWaveCounter = 0;
+  private perfectDodgeCrit = false;
+  private perfectDodgeSpeedTimer = 0;
+  private perfectDodgeCd = 0;
+  private ultCooldown = 0;
+  private ultMaxCooldown = 28;
+  private ultActiveTimer = 0;
+  private bookDrops: BookDropFx[] = [];
+  private pet: PetEntityState = {
+    id: 'none',
+    x: WORLD_W / 2,
+    y: WORLD_H / 2,
+    facing: 1,
+    animPhase: 0,
+    actionTimer: 0,
+  };
+  private blackMarket: BlackMarketState | null = null;
+  private blackMarketTimer = 78;
+  private eliteSpawnTimer = 32;
+  private playerOnWax = false;
+
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snap: HudSnapshot) => void) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
@@ -375,6 +415,34 @@ export class SurvivorEngine {
     return ok;
   }
 
+  public unlockPet(id: PetId): boolean {
+    const ok = this.meta.unlockPet(id);
+    if (ok) {
+      this.pet.id = id;
+      this.audio.play('buy');
+      this.emitHud();
+    }
+    return ok;
+  }
+
+  public selectPet(id: PetId): boolean {
+    const ok = this.meta.selectPet(id);
+    if (ok) {
+      this.pet.id = id;
+      this.audio.play('click');
+      this.emitHud();
+    }
+    return ok;
+  }
+
+  private hasMod(mod: ChallengeModId): boolean {
+    return this.activeChallengeMods.includes(mod);
+  }
+
+  private getMaxWeapons(): number {
+    return this.hasMod('threeWeapons') ? 3 : MAX_WEAPONS;
+  }
+
   public selectHat(id: HatId): boolean {
     const ok = this.meta.selectHat(id);
     if (ok) {
@@ -426,12 +494,32 @@ export class SurvivorEngine {
     this.emitHud();
   }
 
-  public startNewGame(stageId: StageId, starter: WeaponId): void {
+  public startNewGame(
+    stageId: StageId,
+    starter: WeaponId,
+    challengeMods: ChallengeModId[] = []
+  ): void {
     if (!isStageUnlocked(stageId, this.meta.getData().clearedStages)) return;
     this.audio.play('click');
     const md = this.meta.getData();
     this.characterId = md.selectedCharacter;
     this.hatId = md.selectedHat;
+    this.activeChallengeMods = [...challengeMods];
+    this.activeSynergies = [];
+    this.synergyGeoTimer = 14;
+    this.synergyScholarTimer = 15;
+    this.bladeWaveCounter = 0;
+    this.perfectDodgeCrit = false;
+    this.perfectDodgeSpeedTimer = 0;
+    this.perfectDodgeCd = 0;
+    this.ultCooldown = 0;
+    this.ultMaxCooldown = CHARACTER_ULTIMATES[this.characterId].cooldown;
+    this.ultActiveTimer = 0;
+    this.bookDrops = [];
+    this.blackMarket = null;
+    this.blackMarketTimer = randomRange(68, 86);
+    this.eliteSpawnTimer = 32;
+    this.playerOnWax = false;
     this.stage = STAGE_MAP[stageId];
     this.landmarks = generateWorldLandmarks(stageId);
     this.obstacles = generateStageObstacles(stageId);
@@ -508,6 +596,14 @@ export class SurvivorEngine {
         ? starter
         : CHARACTER_MAP[this.characterId].starterWeapon;
     this.addOrUpgradeWeapon(actualStarter);
+    this.pet = {
+      id: md.selectedPet,
+      x: this.player.x - 36,
+      y: this.player.y - 20,
+      facing: 1,
+      animPhase: 0,
+      actionTimer: 0.6,
+    };
     this.centerCameraImmediate();
     this.phase = 'playing';
     this.audio.unlock();
@@ -549,6 +645,10 @@ export class SurvivorEngine {
     this.meleeHitFlash = 0;
     this.playerLungeX = 0;
     this.playerLungeY = 0;
+    this.ultActiveTimer = 0;
+    this.bookDrops = [];
+    this.blackMarket = null;
+    this.perfectDodgeCrit = false;
     this.audio.setFeverMode(false);
     this.audio.setBgmActive(false);
     this.emitHud();
@@ -591,6 +691,7 @@ export class SurvivorEngine {
       10,
       165
     );
+    this.tryPerfectDodge();
     this.emitHud();
   }
 
@@ -612,6 +713,191 @@ export class SurvivorEngine {
       9,
       135
     );
+    this.tryPerfectDodge();
+    this.emitHud();
+  }
+
+  private tryPerfectDodge(): void {
+    if (this.perfectDodgeCd > 0) return;
+    let danger = false;
+    for (const b of this.enemyBullets) {
+      if (Math.hypot(b.x - this.player.x, b.y - this.player.y) <= 96) {
+        danger = true;
+        break;
+      }
+    }
+    if (!danger && this.campusEvent?.kind === 'cleaningSweep' && this.campusEvent.sweeps) {
+      for (const sw of this.campusEvent.sweeps) {
+        if (sw.telegraph <= 0 && Math.abs(sw.x - this.player.x) < 120 && Math.abs(sw.y - this.player.y) < sw.h * 0.7) {
+          danger = true;
+          break;
+        }
+      }
+    }
+    if (!danger) {
+      for (const bm of this.beams) {
+        if (bm.telegraph <= 0.25) {
+          const px = this.player.x - bm.x;
+          const py = this.player.y - bm.y;
+          const ca = Math.cos(-bm.angle);
+          const sa = Math.sin(-bm.angle);
+          const lx = px * ca - py * sa;
+          const ly = px * sa + py * ca;
+          if (lx >= 0 && lx <= bm.length && Math.abs(ly) <= bm.width + 58) {
+            danger = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!danger) {
+      for (const e of this.enemies) {
+        if (Math.hypot(e.x - this.player.x, e.y - this.player.y) <= e.radius + 78) {
+          danger = true;
+          break;
+        }
+      }
+    }
+    if (!danger) return;
+    this.perfectDodgeCd = 1.4;
+    this.perfectDodgeSpeedTimer = 3.2;
+    this.perfectDodgeCrit = true;
+    this.audio.play('dashReady');
+    this.spawnImpact('ring', this.player.x, this.player.y, 0, 58, '#38bdf8', 0.34);
+    this.spawnFloatText(this.player.x, this.player.y - 42, '⚡ 帥氣閃過！必爆擊！', '#38bdf8', 22, true);
+  }
+
+  public triggerUltimate(): void {
+    this.audio.unlock();
+    if (this.phase !== 'playing' || this.ultCooldown > 0) return;
+    const ult = CHARACTER_ULTIMATES[this.characterId];
+    this.ultMaxCooldown = Math.max(14, ult.cooldown * this.getCooldownMult());
+    this.ultCooldown = this.ultMaxCooldown;
+    const dmgMult = this.getDamageMult();
+    this.audio.play('feverStart');
+    this.spawnFloatText(this.player.x, this.player.y - 54, `${ult.icon} ${ult.name}！`, '#facc15', 26, true);
+    this.spawnImpact('ring', this.player.x, this.player.y, 0, 120, '#facc15', 0.45);
+
+    if (this.characterId === 'default') {
+      this.ultActiveTimer = 3.0;
+      this.player.invulnTimer = Math.max(this.player.invulnTimer, 3.0);
+      for (let i = 0; i < 24; i++) {
+        const a = (i * Math.PI * 2) / 24;
+        const isRuler = i % 3 === 0;
+        const spd = isRuler ? 480 : 610;
+        this.projectiles.push({
+          kind: isRuler ? 'ruler' : 'pencil',
+          sourceWeapon: isRuler ? 'ruler' : 'pencil',
+          evolved: true,
+          x: this.player.x,
+          y: this.player.y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          radius: isRuler ? 18 : 10,
+          damage: (isRuler ? 62 : 48) * dmgMult,
+          pierce: 4,
+          life: isRuler ? 1.55 : 1.15,
+          maxLife: isRuler ? 1.55 : 1.15,
+          angle: a,
+          spin: isRuler ? 20 : 0,
+          returning: false,
+          bouncesLeft: 0,
+          aoeRadius: 0,
+          puddleDuration: 0,
+          hitIds: new Set(),
+        });
+      }
+    } else if (this.characterId === 'athlete') {
+      this.ultActiveTimer = 4.5;
+      this.player.invulnTimer = Math.max(this.player.invulnTimer, 4.5);
+    } else if (this.characterId === 'nerd') {
+      this.ultActiveTimer = 1.2;
+      const targets = [...this.enemies].sort(
+        (a, b) =>
+          Math.hypot(a.x - this.player.x, a.y - this.player.y) -
+          Math.hypot(b.x - this.player.x, b.y - this.player.y)
+      );
+      for (let i = 0; i < 8; i++) {
+        const t = targets[i];
+        const ang = (i * Math.PI * 2) / 8 + randomRange(-0.2, 0.2);
+        const dist = randomRange(110, 240);
+        const tx = t ? t.x : clamp(this.player.x + Math.cos(ang) * dist, 80, WORLD_W - 80);
+        const ty = t ? t.y : clamp(this.player.y + Math.sin(ang) * dist, 80, WORLD_H - 80);
+        const dly = 0.25 + i * 0.08;
+        this.bookDrops.push({
+          x: tx,
+          y: ty,
+          radius: 115,
+          delay: dly,
+          maxDelay: dly,
+          life: 0.35,
+          damage: 175 * dmgMult,
+          impacted: false,
+        });
+      }
+    } else if (this.characterId === 'artist') {
+      this.ultActiveTimer = 1.4;
+      this.waveEffects.push({
+        sourceWeapon: 'inkbomb',
+        evolved: true,
+        x: this.player.x,
+        y: this.player.y,
+        angle: 0,
+        arc: Math.PI * 2,
+        radius: 24,
+        maxRadius: 560,
+        damage: 135 * dmgMult,
+        life: 0.55,
+        maxLife: 0.55,
+        hitIds: new Set(),
+      });
+      for (const e of this.enemies) {
+        if (Math.hypot(e.x - this.player.x, e.y - this.player.y) <= 560) {
+          e.slowTimer = Math.max(e.slowTimer, 5.0);
+          e.slowFactor = Math.min(e.slowFactor, 0.45);
+        }
+      }
+      for (const col of FEVER_COLORS) {
+        this.spawnParticles(this.player.x, this.player.y, col, 14, 340);
+      }
+    } else if (this.characterId === 'sleeper') {
+      this.ultActiveTimer = 1.5;
+      for (const e of this.enemies) {
+        if (Math.hypot(e.x - this.player.x, e.y - this.player.y) <= 600) {
+          if (e.isBoss) {
+            e.slowTimer = Math.max(e.slowTimer, 4.0);
+            e.slowFactor = Math.min(e.slowFactor, 0.3);
+          } else {
+            e.frozenTimer = Math.max(e.frozenTimer ?? 0, 4.0);
+          }
+        }
+      }
+      if (this.hasMod('noRegen')) {
+        this.player.invulnTimer = Math.max(this.player.invulnTimer, 3.5);
+        this.spawnFloatText(this.player.x, this.player.y - 30, '💤 無敵午休 3.5s', '#a855f7', 21);
+      } else {
+        const heal = Math.round(this.player.maxHp * 0.35);
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
+        this.spawnFloatText(this.player.x, this.player.y - 30, `💤 睡飽回血 +${heal}`, '#22c55e', 21);
+      }
+    } else if (this.characterId === 'tycoon') {
+      this.ultActiveTimer = 1.6;
+      this.spawnParticles(this.player.x, this.player.y, '#facc15', 36, 280);
+      for (const e of this.enemies) {
+        if (!e.isBoss && Math.hypot(e.x - this.player.x, e.y - this.player.y) <= 480) {
+          e.confusedTimer = Math.max(e.confusedTimer ?? 0, 6.0);
+        }
+      }
+      for (let i = 0; i < 5; i++) {
+        const a = (i * Math.PI * 2) / 5;
+        this.spawnPickup(
+          'coin',
+          this.player.x + Math.cos(a) * 56,
+          this.player.y + Math.sin(a) * 56,
+          Math.round(14 * this.stage.coinScale)
+        );
+      }
+    }
     this.emitHud();
   }
 
@@ -641,7 +927,7 @@ export class SurvivorEngine {
   }
 
   private getAreaMult(): number {
-    return this.characterId === 'artist' ? 1.25 : 1;
+    return (this.characterId === 'artist' ? 1.25 : 1) * (this.activeSynergies.includes('geometry') ? 1.25 : 1);
   }
 
   private isNapping(): boolean {
@@ -668,13 +954,19 @@ export class SurvivorEngine {
     const athlete = this.characterId === 'athlete' ? 1.15 : 1;
     const fever = this.feverTimer > 0 ? 1.18 : 1;
     const drink = this.speedBuffTimer > 0 ? 1.3 : 1;
+    const dodge = this.perfectDodgeSpeedTimer > 0 ? 1.25 : 1;
+    const wax = this.playerOnWax ? 1.45 : 1;
+    const ultRun = this.characterId === 'athlete' && this.ultActiveTimer > 0 ? 1.75 : 1;
     return (
       225 *
       (1 + this.getPassiveLevel('speed') * 0.12) *
       this.meta.computeBonuses().speedMult *
       athlete *
       fever *
-      drink
+      drink *
+      dodge *
+      wax *
+      ultRun
     );
   }
 
@@ -683,6 +975,7 @@ export class SurvivorEngine {
   }
 
   private getRegenPerSec(): number {
+    if (this.hasMod('noRegen')) return 0;
     const base = this.getPassiveLevel('regen') * 0.8 + this.meta.computeBonuses().regenPerSec;
     return this.isNapping() ? Math.max(1.2, base * 2.5) : base;
   }
@@ -712,6 +1005,16 @@ export class SurvivorEngine {
       orbitAngle: 0,
       flashTimer: 0,
     });
+    const nextSyns = getActiveSynergies(this.weapons.map((w) => w.id));
+    for (const sid of nextSyns) {
+      if (!this.activeSynergies.includes(sid)) {
+        const sm = SYNERGY_MAP[sid];
+        this.audio.play('evolve');
+        this.spawnFloatText(this.player.x, this.player.y - 52, `✨ 羈絆啟動：${sm.icon} ${sm.name}！`, sm.color, 24, true);
+        this.spawnImpact('ring', this.player.x, this.player.y, 0, 96, sm.color, 0.45);
+      }
+    }
+    this.activeSynergies = nextSyns;
   }
 
   private addOrUpgradePassive(id: PassiveId): void {
@@ -840,6 +1143,10 @@ export class SurvivorEngine {
         kb.jump === 'ShiftLeft' && code === 'ShiftRight' && !boundCodes.includes('ShiftRight');
       if ((code === kb.jump || isJumpFallback) && !e.repeat) {
         this.triggerJump();
+        return;
+      }
+      if (code === kb.ultimate && !e.repeat) {
+        this.triggerUltimate();
         return;
       }
     }
@@ -1039,11 +1346,12 @@ export class SurvivorEngine {
 
   private spawnRegularEnemy(forcedKind?: EnemyKind, posOverride?: { x: number; y: number }): void {
     const normalCount = this.enemies.reduce((n, e) => n + (e.isBoss ? 0 : 1), 0);
-    const mins = this.elapsed / 60;
-    const maxNormal = Math.min(300, Math.round(95 + mins * 35));
-    if (normalCount >= maxNormal) return;
-
     const roster = this.stage.enemyRoster;
+    const mins = this.elapsed / 60;
+    const maxNormal = Math.round(
+      Math.min(300, 95 + mins * 35) * (this.hasMod('doubleSwarm') ? 1.5 : 1)
+    );
+    if (normalCount >= maxNormal) return;
     let kind: EnemyKind = forcedKind ?? 'grunt';
     if (!forcedKind) {
       const progress = Math.min(1, this.elapsed / this.stage.durationSec);
@@ -1059,7 +1367,8 @@ export class SurvivorEngine {
 
     const meta = ENEMY_MAP[kind];
     const endlessExtra = this.stage.isEndless && mins > 5 ? (mins - 5) * (mins - 5) * 0.2 : 0;
-    const timeHpScale = 1 + mins * 0.55 + mins * mins * 0.16 + endlessExtra;
+    const timeHpScale =
+      (1 + mins * 0.55 + mins * mins * 0.16 + endlessExtra) * (this.hasMod('hardHp') ? 1.5 : 1);
     const pos = posOverride ?? this.getSpawnPositionAroundCamera();
 
     this.enemies.push({
@@ -1116,9 +1425,11 @@ export class SurvivorEngine {
     const mins = this.elapsed / 60;
     const timeBossScale = 1 + mins * 0.16;
     const endlessMult = this.stage.isEndless ? 1 + Math.floor(this.elapsed / 90) * 0.45 : 1;
-    const mult = isStageBoss
-      ? 1.35 * this.stage.hpScale
-      : (0.72 + this.midBossWave * 0.22) * this.stage.hpScale * timeBossScale * endlessMult;
+    const mult =
+      (isStageBoss
+        ? 1.35 * this.stage.hpScale
+        : (0.72 + this.midBossWave * 0.22) * this.stage.hpScale * timeBossScale * endlessMult) *
+      (this.hasMod('hardHp') ? 1.5 : 1);
     const pos = this.getSpawnPositionAroundCamera();
     if (!isStageBoss) this.midBossWave++;
 
@@ -1184,6 +1495,68 @@ export class SurvivorEngine {
     this.audio.play('bossDash');
     this.addShake(8, 0.36);
     this.emitHud();
+  }
+
+  private spawnEliteEnemy(): void {
+    const variants: EliteVariant[] = ['shield', 'splitter', 'pressure'];
+    const variant = variants[Math.floor(Math.random() * variants.length)];
+    const vm = ELITE_VARIANT_MAP[variant];
+    const mins = this.elapsed / 60;
+    const hpMult = (1 + mins * 0.55 + mins * mins * 0.16) * this.stage.hpScale * (this.hasMod('hardHp') ? 1.5 : 1);
+    const pos = this.getSpawnPositionAroundCamera();
+    const base = variant === 'splitter' ? ENEMY_MAP.runner : ENEMY_MAP.tank;
+    const rawHp = variant === 'shield' ? base.hp * 1.15 : variant === 'splitter' ? base.hp * 2.4 : base.hp * 2.6;
+    const rad = variant === 'pressure' ? 30 : variant === 'shield' ? 24 : 18;
+    const coins = variant === 'pressure' ? base.coins * 4 : base.coins * 2.5;
+    this.enemies.push({
+      id: this.nextEnemyId++,
+      isBoss: false,
+      isStageBoss: false,
+      kind: variant === 'splitter' ? 'runner' : 'tank',
+      eliteVariant: variant,
+      name: `${vm.icon} ${vm.name}`,
+      x: pos.x,
+      y: pos.y,
+      vx: 0,
+      vy: 0,
+      knockX: 0,
+      knockY: 0,
+      hp: Math.round(rawHp * hpMult),
+      maxHp: Math.round(rawHp * hpMult),
+      speed: base.speed * this.stage.speedScale * (variant === 'pressure' ? 0.92 : 1.05),
+      damage: Math.round(base.damage * (0.95 + this.stage.difficulty * 0.12)),
+      xp: Math.round(base.xp * 2.4),
+      coins: Math.round(coins * this.stage.coinScale),
+      radius: rad,
+      color: vm.color,
+      lineWidth: variant === 'pressure' ? 5.2 : 4.0,
+      facing: 1,
+      animPhase: Math.random() * Math.PI * 2,
+      hitFlash: 0,
+      slowTimer: 0,
+      slowFactor: 1,
+      attackTimer: 2.5,
+      telegraphTimer: 0,
+      telegraphAngle: 0,
+      dashTimer: 0,
+      dashVx: 0,
+      dashVy: 0,
+      eraserHitCooldown: 0,
+      fuseTimer: 0,
+      stunTimer: 0,
+      hopZ: 0,
+      hopVz: 0,
+      squash: 0,
+      hitTilt: 0,
+      recoilTimer: 0,
+      recoilMax: 0.34,
+      recoilDirX: 0,
+      recoilDirY: 0,
+      recoilDustTimer: 0,
+      tauntTimer: 0,
+      tauntCooldown: 99,
+    });
+    this.spawnFloatText(pos.x, pos.y - 26, `⚠️ ${vm.icon} ${vm.name}登場！`, vm.color, 20);
   }
 
   private resolveCircleDesk(
@@ -1358,6 +1731,34 @@ export class SurvivorEngine {
       return;
     }
 
+    if (ob.kind === 'extinguisher') {
+      this.audio.play('splash');
+      this.spawnParticles(cx, cy, '#67e8f9', 26, 230);
+      this.spawnFloatText(cx, cy - 22, '🧯 乾冰急凍！', '#38bdf8', 22);
+      this.hazardZones.push({
+        kind: 'frost',
+        x: cx,
+        y: cy,
+        radius: 185,
+        damage: 24 * this.getDamageMult(),
+        life: 4.5,
+        maxLife: 4.5,
+        tickTimer: 0.25,
+      });
+      for (const e of this.enemies) {
+        if (Math.hypot(e.x - cx, e.y - cy) <= 185 + e.radius) {
+          if (e.isBoss) {
+            e.slowTimer = Math.max(e.slowTimer, 2.8);
+            e.slowFactor = Math.min(e.slowFactor, 0.35);
+          } else {
+            e.frozenTimer = Math.max(e.frozenTimer ?? 0, 3.2);
+          }
+        }
+      }
+      while (this.hazardZones.length > 14) this.hazardZones.shift();
+      return;
+    }
+
     // Default: school desk drawer loot surprise!
     this.audio.play('deskBreak');
     this.addShake(byBossCrash ? 9 : 4, byBossCrash ? 0.3 : 0.16);
@@ -1438,21 +1839,6 @@ export class SurvivorEngine {
       contactAngle?: number;
     }
   ): void {
-    const dmg = Math.max(1, Math.round(amount));
-    enemy.hp -= dmg;
-    if (sourceWeapon) {
-      this.weaponDamage[sourceWeapon] = (this.weaponDamage[sourceWeapon] ?? 0) + dmg;
-    }
-    enemy.hitFlash = opts?.finisher ? 0.14 : opts?.heavy ? 0.12 : 0.09;
-    enemy.squash = Math.min(
-      0.42,
-      Math.max(enemy.squash, opts?.finisher ? 0.34 : opts?.wooden ? 0.26 : opts?.melee ? 0.22 : 0.12)
-    );
-    const hopV = opts?.hop ?? (opts?.heavy ? 180 : 0);
-    if (hopV > 0) {
-      enemy.hopVz = Math.max(enemy.hopVz, hopV * (enemy.isBoss ? 0.3 : 0.72));
-    }
-
     const blowAng =
       opts?.contactAngle ??
       (Math.hypot(kx, ky) > 1
@@ -1460,6 +1846,54 @@ export class SurvivorEngine {
         : Math.atan2(enemy.y - this.player.y, enemy.x - this.player.x));
     const rx = Math.cos(blowAng);
     const ry = Math.sin(blowAng);
+
+    let finalDmg = Math.max(1, Math.round(amount));
+    let dodgeCritHit = false;
+    if (this.perfectDodgeCrit && (sourceWeapon || opts?.melee || opts?.wooden)) {
+      this.perfectDodgeCrit = false;
+      dodgeCritHit = true;
+      finalDmg = Math.round(finalDmg * 2.2);
+      this.spawnImpact('spark', enemy.x, enemy.y - enemy.hopZ, 0, 26, '#38bdf8', 0.24);
+      this.spawnFloatText(enemy.x, enemy.y - enemy.radius - 28, '💥 閃避反擊爆擊！', '#38bdf8', 22, true);
+    }
+
+    if (enemy.eliteVariant === 'shield') {
+      const fromFront = rx * enemy.facing < -0.25;
+      if (fromFront && this.player.jumpZ <= 12) {
+        finalDmg = Math.max(1, Math.round(finalDmg * 0.3));
+        this.spawnFloatText(enemy.x, enemy.y - enemy.radius - 22, '🛡️ 格擋', '#cbd5e1', 15);
+      } else {
+        finalDmg = Math.round(finalDmg * 1.35);
+        this.spawnFloatText(enemy.x, enemy.y - enemy.radius - 22, '💥 破防!', '#facc15', 18, true);
+      }
+    }
+
+    const dmg = finalDmg;
+    enemy.hp -= dmg;
+    if (sourceWeapon) {
+      this.weaponDamage[sourceWeapon] = (this.weaponDamage[sourceWeapon] ?? 0) + dmg;
+    }
+    enemy.hitFlash = opts?.finisher || dodgeCritHit ? 0.14 : opts?.heavy ? 0.12 : 0.09;
+    enemy.squash = Math.min(
+      0.42,
+      Math.max(enemy.squash, opts?.finisher ? 0.34 : opts?.wooden ? 0.26 : opts?.melee ? 0.22 : 0.12)
+    );
+    const hopV = opts?.hop ?? (opts?.heavy || dodgeCritHit ? 180 : 0);
+    if (hopV > 0) {
+      enemy.hopVz = Math.max(enemy.hopVz, hopV * (enemy.isBoss ? 0.3 : 0.72));
+    }
+
+    // Boss Phase 2 Rage trigger (< 50% HP)
+    if (enemy.isBoss && !enemy.phase2 && enemy.hp > 0 && enemy.hp <= enemy.maxHp * 0.5 && enemy.bossKind) {
+      enemy.phase2 = true;
+      enemy.speed *= 1.22;
+      enemy.tauntText = BOSS_MAP[enemy.bossKind].phase2Line;
+      enemy.tauntTimer = 3.6;
+      enemy.hitFlash = 0.25;
+      this.audio.play('bossWarn');
+      this.spawnImpact('ring', enemy.x, enemy.y, 0, 130, '#ef4444', 0.45);
+      this.spawnFloatText(enemy.x, enemy.y - enemy.radius - 38, `🔥 ${enemy.name} 進入二階段狂暴！`, '#ef4444', 24, true);
+    }
 
     // Organic rhythmic backward recoil when the monster survives!
     if (enemy.hp > 0) {
@@ -1511,7 +1945,7 @@ export class SurvivorEngine {
       this.audio.play('hit');
     }
 
-    const isCrit = Boolean(opts?.heavy || opts?.finisher);
+    const isCrit = Boolean(opts?.heavy || opts?.finisher || dodgeCritHit);
     this.spawnFloatText(
       enemy.x,
       enemy.y - enemy.radius - 6 - enemy.hopZ,
@@ -1586,6 +2020,10 @@ export class SurvivorEngine {
     this.meleeHitFlash = 0;
     this.playerLungeX = 0;
     this.playerLungeY = 0;
+    this.ultActiveTimer = 0;
+    this.bookDrops = [];
+    this.blackMarket = null;
+    this.perfectDodgeCrit = false;
     this.audio.setFeverMode(false);
     this.audio.setBgmActive(false);
 
@@ -1598,7 +2036,11 @@ export class SurvivorEngine {
       isNewEndlessRecord = this.meta.recordEndlessScore(this.elapsed, this.player.kills);
     }
 
-    const coinMult = this.meta.computeBonuses().coinMult * (this.characterId === 'tycoon' ? 1.4 : 1);
+    const modBonusMult = 1 + getChallengeCoinBonusPct(this.activeChallengeMods) / 100;
+    const coinMult =
+      this.meta.computeBonuses().coinMult *
+      (this.characterId === 'tycoon' ? 1.4 : 1) *
+      modBonusMult;
     const killBonus = Math.round(this.player.kills * 0.65 * this.stage.coinScale * coinMult);
     const timeBonus = Math.round(this.elapsed * 0.45 * this.stage.coinScale * coinMult);
     const bossBonus = Math.round(this.player.bossesKilled * 40 * this.stage.coinScale * coinMult);
@@ -1725,6 +2167,7 @@ export class SurvivorEngine {
     this.enemies.splice(idx, 1);
 
     this.player.kills++;
+    this.ultCooldown = Math.max(0, this.ultCooldown - 0.15);
     this.addFeverCharge(enemy.isBoss ? 35 : 2.6);
     if (this.meta.getData().totalKills + this.player.kills >= 100) {
       this.tryUnlockAchievement('firstBlood');
@@ -1760,14 +2203,75 @@ export class SurvivorEngine {
     } else {
       this.audio.play('kill');
       this.spawnPickup('xp', enemy.x, enemy.y, enemy.xp);
+      if (enemy.eliteVariant === 'splitter' && !enemy.isSplitChild) {
+        for (let k = -1; k <= 1; k += 2) {
+          this.enemies.push({
+            id: this.nextEnemyId++,
+            isBoss: false,
+            isStageBoss: false,
+            kind: 'runner',
+            eliteVariant: 'splitter',
+            isSplitChild: true,
+            name: '粉筆灰分身',
+            x: clamp(enemy.x + k * 20, 30, WORLD_W - 30),
+            y: clamp(enemy.y + randomRange(-12, 12), 30, WORLD_H - 30),
+            vx: 0,
+            vy: 0,
+            knockX: k * 140,
+            knockY: 0,
+            hp: Math.max(20, Math.round(enemy.maxHp * 0.36)),
+            maxHp: Math.max(20, Math.round(enemy.maxHp * 0.36)),
+            speed: enemy.speed * 1.32,
+            damage: Math.max(6, Math.round(enemy.damage * 0.75)),
+            xp: Math.round(enemy.xp * 0.6),
+            coins: 2,
+            radius: 11,
+            color: '#e2e8f0',
+            lineWidth: 2.2,
+            facing: k,
+            animPhase: 0,
+            hitFlash: 0.12,
+            slowTimer: 0,
+            slowFactor: 1,
+            attackTimer: 3,
+            telegraphTimer: 0,
+            telegraphAngle: 0,
+            dashTimer: 0,
+            dashVx: 0,
+            dashVy: 0,
+            eraserHitCooldown: 0,
+            fuseTimer: 0,
+            stunTimer: 0,
+            hopZ: 0,
+            hopVz: 160,
+            squash: 0,
+            hitTilt: 0,
+            recoilTimer: 0,
+            recoilMax: 0.34,
+            recoilDirX: 0,
+            recoilDirY: 0,
+            recoilDustTimer: 0,
+            tauntTimer: 0,
+            tauntCooldown: 99,
+          });
+        }
+        this.spawnFloatText(enemy.x, enemy.y - 20, '☁️ 分裂！', '#e2e8f0', 17);
+      }
+      if (enemy.eliteVariant && !enemy.isSplitChild) {
+        for (let k = 0; k < 3; k++) {
+          this.spawnPickup('coin', enemy.x + randomRange(-24, 24), enemy.y + randomRange(-20, 20), Math.round(8 * this.stage.coinScale));
+        }
+        this.spawnPickup(Math.random() < 0.5 && !this.hasMod('noRegen') ? 'heal' : 'magnet', enemy.x, enemy.y, 35);
+      }
       const r = Math.random();
       if (r < 0.16) this.spawnPickup('coin', enemy.x + randomRange(-10, 10), enemy.y + randomRange(-10, 10), enemy.coins);
-      else if (r < 0.184) this.spawnPickup('heal', enemy.x, enemy.y, 30);
+      else if (r < 0.184 && !this.hasMod('noRegen')) this.spawnPickup('heal', enemy.x, enemy.y, 30);
       else if (r < 0.194) this.spawnPickup('magnet', enemy.x, enemy.y, 1);
     }
   }
 
   private spawnPickup(kind: Pickup['kind'], x: number, y: number, value: number): void {
+    if (kind === 'heal' && this.hasMod('noRegen')) return;
     if (this.pickups.length > 280 && (kind === 'xp' || kind === 'coin')) {
       const target = this.pickups.find((p) => p.kind === kind);
       if (target) {
@@ -1877,6 +2381,33 @@ export class SurvivorEngine {
 
       if (hitCount > 0) {
         this.meleeHitFlash = 0.13;
+      }
+
+      if (this.activeSynergies.includes('blades')) {
+        this.bladeWaveCounter++;
+        if (this.bladeWaveCounter % 3 === 0) {
+          this.projectiles.push({
+            kind: 'swordwave',
+            sourceWeapon: 'woodensword',
+            evolved: true,
+            x: this.player.x + Math.cos(baseAngle) * 26,
+            y: this.player.y + Math.sin(baseAngle) * 26,
+            vx: Math.cos(baseAngle) * 580,
+            vy: Math.sin(baseAngle) * 580,
+            radius: 22,
+            damage: 46 * this.getDamageMult(),
+            pierce: 5,
+            life: 0.72,
+            maxLife: 0.72,
+            angle: baseAngle,
+            spin: 0,
+            returning: false,
+            bouncesLeft: 0,
+            aoeRadius: 0,
+            puddleDuration: 0,
+            hitIds: new Set(),
+          });
+        }
       }
 
       if (isFinisher && (slot.level >= 4 || slot.evolved)) {
@@ -2007,6 +2538,32 @@ export class SurvivorEngine {
               this.damageDesk(dk, dmg * 0.9);
             }
           }
+        }
+      }
+      if (this.activeSynergies.includes('blades')) {
+        this.bladeWaveCounter++;
+        if (this.bladeWaveCounter % 3 === 0) {
+          this.projectiles.push({
+            kind: 'swordwave',
+            sourceWeapon: 'scissors',
+            evolved: true,
+            x: this.player.x + Math.cos(baseAngle) * 26,
+            y: this.player.y + Math.sin(baseAngle) * 26,
+            vx: Math.cos(baseAngle) * 580,
+            vy: Math.sin(baseAngle) * 580,
+            radius: 22,
+            damage: 46 * this.getDamageMult(),
+            pierce: 5,
+            life: 0.72,
+            maxLife: 0.72,
+            angle: baseAngle,
+            spin: 0,
+            returning: false,
+            bouncesLeft: 0,
+            aoeRadius: 0,
+            puddleDuration: 0,
+            hitIds: new Set(),
+          });
         }
       }
     } else if (slot.id === 'compass') {
@@ -2231,7 +2788,7 @@ export class SurvivorEngine {
       const existing = this.weapons.find((w) => w.id === wid);
       const meta = WEAPON_MAP[wid];
       const evoPassiveName = PASSIVE_MAP[meta.evolution.passiveId].name;
-      if (!existing && this.weapons.length < MAX_WEAPONS) {
+      if (!existing && this.weapons.length < this.getMaxWeapons()) {
         pool.push({
           category: 'weapon',
           id: wid,
@@ -2310,7 +2867,11 @@ export class SurvivorEngine {
   private gainXp(amount: number): void {
     const nerdMult = this.characterId === 'nerd' ? 1.25 : 1;
     const bellMult = this.campusEvent?.kind === 'bellRush' ? 2 : 1;
-    const gain = Math.max(1, Math.round(amount * this.meta.computeBonuses().xpMult * nerdMult * bellMult));
+    const scholarMult = this.activeSynergies.includes('scholar') ? 1.25 : 1;
+    const gain = Math.max(
+      1,
+      Math.round(amount * this.meta.computeBonuses().xpMult * nerdMult * bellMult * scholarMult)
+    );
     this.player.xp += gain;
     if (this.player.xp >= this.player.xpToNext) {
       this.player.xp -= this.player.xpToNext;
@@ -2365,13 +2926,22 @@ export class SurvivorEngine {
   }
 
   private triggerCampusEvent(): void {
-    const pool: CampusEventKind[] = ['bellRush', 'popQuiz', 'lunchCart', 'cleaningSweep'];
+    const pool: CampusEventKind[] = ['bellRush', 'popQuiz', 'lunchCart', 'cleaningSweep', 'blackout'];
     const choices = pool.filter((k) => k !== this.lastEventKind);
     const kind = choices[Math.floor(Math.random() * choices.length)];
     this.lastEventKind = kind;
     this.audio.play('schoolBell');
 
-    if (kind === 'bellRush') {
+    if (kind === 'blackout') {
+      this.campusEvent = {
+        kind,
+        title: '⚡ 教室突然跳電！',
+        subtitle: '靠手電筒撐過 18 秒，復電送大量獎勵！',
+        timeLeft: 18,
+        maxTime: 18,
+        bannerTimer: 6.0,
+      };
+    } else if (kind === 'bellRush') {
       this.campusEvent = {
         kind,
         title: '🔔 下課鐘響！暴走時間',
@@ -2520,6 +3090,134 @@ export class SurvivorEngine {
     if (this.coinHasteTimer > 0) this.coinHasteTimer = Math.max(0, this.coinHasteTimer - dt);
     if (this.speedBuffTimer > 0) this.speedBuffTimer = Math.max(0, this.speedBuffTimer - dt);
     if (this.cartHasteTimer > 0) this.cartHasteTimer = Math.max(0, this.cartHasteTimer - dt);
+    if (this.perfectDodgeCd > 0) this.perfectDodgeCd = Math.max(0, this.perfectDodgeCd - dt);
+    if (this.perfectDodgeSpeedTimer > 0) this.perfectDodgeSpeedTimer = Math.max(0, this.perfectDodgeSpeedTimer - dt);
+    if (this.ultCooldown > 0) this.ultCooldown = Math.max(0, this.ultCooldown - dt);
+    if (this.ultActiveTimer > 0) this.ultActiveTimer = Math.max(0, this.ultActiveTimer - dt);
+
+    // Synergy passive periodic triggers
+    if (this.activeSynergies.includes('geometry')) {
+      this.synergyGeoTimer -= dt;
+      if (this.synergyGeoTimer <= 0) {
+        this.synergyGeoTimer = 14;
+        this.audio.play('wave');
+        this.waveEffects.push({
+          sourceWeapon: 'protractor',
+          evolved: true,
+          x: this.player.x,
+          y: this.player.y,
+          angle: 0,
+          arc: Math.PI * 2,
+          radius: 18,
+          maxRadius: 290,
+          damage: 78 * this.getDamageMult(),
+          life: 0.45,
+          maxLife: 0.45,
+          hitIds: new Set(),
+        });
+        for (const e of this.enemies) {
+          if (Math.hypot(e.x - this.player.x, e.y - this.player.y) <= 290) {
+            e.slowTimer = Math.max(e.slowTimer, 2.2);
+            e.slowFactor = Math.min(e.slowFactor, 0.5);
+          }
+        }
+        this.spawnFloatText(this.player.x, this.player.y - 46, '📐 幾何陣展開！', '#0284c7', 22);
+      }
+    }
+    if (this.activeSynergies.includes('scholar')) {
+      this.synergyScholarTimer -= dt;
+      if (this.synergyScholarTimer <= 0) {
+        this.synergyScholarTimer = 15;
+        this.audio.play('wave');
+        for (const b of this.enemyBullets) {
+          this.spawnParticles(b.x, b.y, '#e2e8f0', 2, 70);
+        }
+        this.enemyBullets = [];
+        this.spawnImpact('ring', this.player.x, this.player.y, 0, 320, '#22c55e', 0.42);
+        for (const e of [...this.enemies]) {
+          if (
+            Math.abs(e.x - this.player.x) <= this.worldViewW * 0.55 &&
+            Math.abs(e.y - this.player.y) <= this.worldViewH * 0.55
+          ) {
+            this.damageEnemy(e, 68 * this.getDamageMult(), 0, 0);
+          }
+        }
+        this.spawnFloatText(this.player.x, this.player.y - 46, '📚 全屏塗改衝擊波！', '#22c55e', 22);
+      }
+    }
+
+    // Athlete ultimate collision charge
+    if (this.characterId === 'athlete' && this.ultActiveTimer > 0) {
+      if (Math.random() < 0.65) {
+        this.dashGhosts.push({
+          x: this.player.x,
+          y: this.player.y,
+          facing: this.player.facing,
+          animPhase: this.player.animPhase,
+          life: 0.24,
+          maxLife: 0.24,
+          color: '#0d9488',
+        });
+      }
+      for (const e of [...this.enemies]) {
+        if (e.eraserHitCooldown > 0) continue;
+        if (Math.hypot(e.x - this.player.x, e.y - this.player.y) <= this.player.radius + e.radius + 18) {
+          e.eraserHitCooldown = 0.35;
+          const a = Math.atan2(e.y - this.player.y, e.x - this.player.x);
+          this.damageEnemy(e, 145 * this.getDamageMult(), Math.cos(a) * 420, Math.sin(a) * 420, undefined, { heavy: true });
+        }
+      }
+    }
+
+    // Falling giant textbook ultimate fx (Nerd)
+    for (let i = this.bookDrops.length - 1; i >= 0; i--) {
+      const bd = this.bookDrops[i];
+      if (!bd.impacted) {
+        bd.delay -= dt;
+        if (bd.delay <= 0) {
+          bd.impacted = true;
+          this.audio.play('bookshelf');
+          this.spawnParticles(bd.x, bd.y, '#3b82f6', 18, 210);
+          this.spawnImpact('ring', bd.x, bd.y, 0, bd.radius, '#2563eb', 0.32);
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - bd.x, e.y - bd.y) <= bd.radius + e.radius) {
+              this.damageEnemy(e, bd.damage, 0, 0, undefined, { heavy: true });
+              if (!e.isBoss) e.stunTimer = Math.max(e.stunTimer, 2.2);
+            }
+          }
+        }
+      } else {
+        bd.life -= dt;
+        if (bd.life <= 0) this.bookDrops.splice(i, 1);
+      }
+    }
+
+    // Check waxed floor under player
+    this.playerOnWax = false;
+    for (const ob of this.obstacles) {
+      if (ob.kind !== 'waxfloor') continue;
+      if (
+        this.player.x >= ob.x &&
+        this.player.x <= ob.x + ob.w &&
+        this.player.y >= ob.y &&
+        this.player.y <= ob.y + ob.h
+      ) {
+        this.playerOnWax = true;
+        if (Math.hypot(this.player.vx, this.player.vy) > 40 && Math.random() < 0.35) {
+          this.particles.push({
+            x: this.player.x + randomRange(-8, 8),
+            y: this.player.y + 14,
+            vx: -this.player.vx * 0.2,
+            vy: -this.player.vy * 0.2,
+            size: 3,
+            color: '#bae6fd',
+            life: 0.24,
+            maxLife: 0.24,
+          });
+        }
+        break;
+      }
+    }
 
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
@@ -2802,7 +3500,7 @@ export class SurvivorEngine {
     for (let i = this.waterZones.length - 1; i >= 0; i--) {
       const wz = this.waterZones[i];
       wz.life -= dt;
-      if (!wz.healedPlayer && Math.hypot(this.player.x - wz.x, this.player.y - wz.y) < wz.radius) {
+      if (!wz.healedPlayer && !this.hasMod('noRegen') && Math.hypot(this.player.x - wz.x, this.player.y - wz.y) < wz.radius) {
         wz.healedPlayer = true;
         this.player.hp = Math.min(this.player.maxHp, this.player.hp + 18);
         this.audio.play('heal');
@@ -2887,6 +3585,12 @@ export class SurvivorEngine {
             if (hz.kind === 'acid') {
               e.slowTimer = Math.max(e.slowTimer, 0.7);
               e.slowFactor = Math.min(e.slowFactor, 0.55);
+            } else if (hz.kind === 'frost') {
+              e.slowTimer = Math.max(e.slowTimer, 1.2);
+              e.slowFactor = Math.min(e.slowFactor, 0.35);
+              if (!e.isBoss) {
+                e.frozenTimer = Math.max(e.frozenTimer ?? 0, 1.0);
+              }
             }
           }
         }
@@ -2978,9 +3682,199 @@ export class SurvivorEngine {
       }
 
       if (this.campusEvent && this.campusEvent.timeLeft <= 0) {
+        if (this.campusEvent.kind === 'blackout') {
+          this.audio.play('levelUp');
+          this.spawnFloatText(this.player.x, this.player.y - 44, '💡 電力恢復！全班歡呼！', '#facc15', 24);
+          for (let k = 0; k < 8; k++) {
+            this.spawnPickup('xp', this.player.x + randomRange(-90, 90), this.player.y + randomRange(-70, 70), 30);
+          }
+          for (let k = 0; k < 6; k++) {
+            this.spawnPickup('coin', this.player.x + randomRange(-90, 90), this.player.y + randomRange(-70, 70), Math.round(12 * this.stage.coinScale));
+          }
+        }
         this.campusEvent = null;
         this.emitHud();
       }
+    }
+
+    // Update Black Market Cart
+    if (!this.blackMarket) {
+      this.blackMarketTimer -= dt;
+      if (this.blackMarketTimer <= 0) {
+        this.blackMarketTimer = randomRange(72, 92);
+        const ang = randomRange(0, Math.PI * 2);
+        const mx = clamp(this.player.x + Math.cos(ang) * 260, 180, WORLD_W - 180);
+        const my = clamp(this.player.y + Math.sin(ang) * 240, 180, WORLD_H - 180);
+        this.blackMarket = {
+          x: mx,
+          y: my,
+          timeLeft: 22,
+          maxTime: 22,
+          offers: [
+            {
+              id: 'heal',
+              icon: this.hasMod('noRegen') ? '⚡' : '🍗',
+              name: this.hasMod('noRegen') ? '能量加速' : '大雞腿',
+              cost: 35,
+              offsetX: -74,
+              offsetY: 44,
+              bought: false,
+            },
+            {
+              id: 'upgrade',
+              icon: '📘',
+              name: '武器+1',
+              cost: 55,
+              offsetX: 0,
+              offsetY: 56,
+              bought: false,
+            },
+            {
+              id: 'shield',
+              icon: '🛡️',
+              name: '無敵10s',
+              cost: 50,
+              offsetX: 74,
+              offsetY: 44,
+              bought: false,
+            },
+          ],
+        };
+        this.audio.play('vending');
+        this.spawnFloatText(mx, my - 38, '🕶️ 黑市同學推車出現！', '#c084fc', 22);
+        this.emitHud();
+      }
+    } else {
+      this.blackMarket.timeLeft -= dt;
+      for (const offer of this.blackMarket.offers) {
+        if (offer.bought) continue;
+        const ox = this.blackMarket.x + offer.offsetX;
+        const oy = this.blackMarket.y + offer.offsetY;
+        if (
+          Math.hypot(this.player.x - ox, this.player.y - oy) <= 42 &&
+          this.player.runCoins >= offer.cost
+        ) {
+          this.player.runCoins -= offer.cost;
+          offer.bought = true;
+          this.audio.play('buy');
+          if (offer.id === 'heal') {
+            if (this.hasMod('noRegen')) {
+              this.speedBuffTimer = Math.max(this.speedBuffTimer, 10);
+              this.spawnFloatText(this.player.x, this.player.y - 36, '⚡ 黑市蠻牛加速 10s！', '#facc15', 22);
+            } else {
+              const heal = Math.round(this.player.maxHp * 0.55);
+              this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
+              this.spawnFloatText(this.player.x, this.player.y - 36, `🍗 大雞腿 +${heal} HP！`, '#22c55e', 22);
+            }
+          } else if (offer.id === 'upgrade') {
+            const upgradable = this.weapons.filter((w) => !w.evolved && w.level < MAX_ITEM_LEVEL);
+            if (upgradable.length > 0) {
+              const pick = upgradable[Math.floor(Math.random() * upgradable.length)];
+              this.addOrUpgradeWeapon(pick.id);
+              this.spawnFloatText(this.player.x, this.player.y - 36, `📘 ${WEAPON_MAP[pick.id].name} 升級！`, '#38bdf8', 22);
+            } else {
+              this.gainXp(150);
+              this.spawnFloatText(this.player.x, this.player.y - 36, '📘 秘笈經驗 +150 XP！', '#38bdf8', 22);
+            }
+          } else {
+            this.player.invulnTimer = Math.max(this.player.invulnTimer, 10);
+            this.spawnFloatText(this.player.x, this.player.y - 36, '🛡️ 黑市金鐘罩 10s！', '#a855f7', 22);
+          }
+          this.emitHud();
+        }
+      }
+      if (this.blackMarket.timeLeft <= 0) {
+        this.blackMarket = null;
+        this.emitHud();
+      }
+    }
+
+    // Update Campus Pet
+    if (this.pet.id !== 'none') {
+      this.pet.animPhase += dt * 9;
+      this.pet.actionTimer -= dt;
+      if (this.pet.id === 'dog') {
+        const target = this.enemies
+          .filter((e) => Math.hypot(e.x - this.player.x, e.y - this.player.y) <= 260)
+          .sort((a, b) => a.hp - b.hp)[0];
+        const tx = target ? target.x : this.player.x - this.player.facing * 42;
+        const ty = target ? target.y : this.player.y + 18;
+        const pdx = tx - this.pet.x;
+        const pdy = ty - this.pet.y;
+        const pd = Math.hypot(pdx, pdy) || 1;
+        if (pd > 12) {
+          const pspd = target ? 310 : 250;
+          this.pet.x += (pdx / pd) * Math.min(pd, pspd * dt);
+          this.pet.y += (pdy / pd) * Math.min(pd, pspd * dt);
+          this.pet.facing = pdx >= 0 ? 1 : -1;
+        }
+        if (target && pd <= target.radius + 26 && this.pet.actionTimer <= 0) {
+          this.pet.actionTimer = 1.35;
+          this.damageEnemy(target, 36 * this.getDamageMult(), (pdx / pd) * 180, (pdy / pd) * 180);
+          this.spawnFloatText(target.x, target.y - 18, '🦴 咬!', '#f59e0b', 16);
+        }
+      } else if (this.pet.id === 'paperplane') {
+        const nearPk = this.pickups
+          .filter(
+            (pk) =>
+              (pk.kind === 'xp' || pk.kind === 'coin') &&
+              !pk.magnetized &&
+              Math.hypot(pk.x - this.player.x, pk.y - this.player.y) <= 360
+          )
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - this.pet.x, a.y - this.pet.y) -
+              Math.hypot(b.x - this.pet.x, b.y - this.pet.y)
+          )[0];
+        const tx = nearPk ? nearPk.x : this.player.x + Math.cos(this.time * 2.2) * 115;
+        const ty = nearPk ? nearPk.y : this.player.y + Math.sin(this.time * 2.2) * 90;
+        const pdx = tx - this.pet.x;
+        const pdy = ty - this.pet.y;
+        const pd = Math.hypot(pdx, pdy) || 1;
+        this.pet.x += (pdx / pd) * Math.min(pd, 380 * dt);
+        this.pet.y += (pdy / pd) * Math.min(pd, 380 * dt);
+        this.pet.facing = pdx >= 0 ? 1 : -1;
+        if (nearPk && pd < 34 && this.pet.actionTimer <= 0) {
+          nearPk.magnetized = true;
+          this.pet.actionTimer = 0.25;
+        }
+      } else if (this.pet.id === 'eraserfairy') {
+        const tx = this.player.x - this.player.facing * 28;
+        const ty = this.player.y - 24 + Math.sin(this.time * 5) * 6;
+        this.pet.x += (tx - this.pet.x) * Math.min(1, dt * 8);
+        this.pet.y += (ty - this.pet.y) * Math.min(1, dt * 8);
+        this.pet.facing = this.player.facing;
+        if (this.pet.actionTimer <= 0) {
+          let cleared = false;
+          for (let bi = this.enemyBullets.length - 1; bi >= 0; bi--) {
+            const b = this.enemyBullets[bi];
+            if (Math.hypot(b.x - this.pet.x, b.y - this.pet.y) <= 145) {
+              this.spawnParticles(b.x, b.y, '#f8fafc', 3, 90);
+              this.enemyBullets.splice(bi, 1);
+              cleared = true;
+            }
+          }
+          for (const e of this.enemies) {
+            if (!e.isBoss && Math.hypot(e.x - this.pet.x, e.y - this.pet.y) <= 92) {
+              const ang = Math.atan2(e.y - this.pet.y, e.x - this.pet.x);
+              e.knockX += Math.cos(ang) * 260;
+              e.knockY += Math.sin(ang) * 260;
+              cleared = true;
+            }
+          }
+          if (cleared) {
+            this.pet.actionTimer = 3.0;
+            this.spawnImpact('ring', this.pet.x, this.pet.y, 0, 145, '#f8fafc', 0.28);
+          }
+        }
+      }
+    }
+
+    // Spawn Mutant Elites periodically
+    this.eliteSpawnTimer -= dt;
+    if (this.eliteSpawnTimer <= 0) {
+      this.eliteSpawnTimer = randomRange(30, 42);
+      this.spawnEliteEnemy();
     }
 
     // Smooth camera follow
@@ -3000,7 +3894,11 @@ export class SurvivorEngine {
     for (const w of this.weapons) {
       if (w.flashTimer > 0) w.flashTimer = Math.max(0, w.flashTimer - dt);
       const s = this.getWeaponStats(w);
-      w.maxCooldown = s.cooldown * this.getCooldownMult();
+      const bladeCd =
+        (w.id === 'woodensword' || w.id === 'scissors') && this.activeSynergies.includes('blades')
+          ? 0.8
+          : 1;
+      w.maxCooldown = s.cooldown * this.getCooldownMult() * bladeCd;
 
       if (w.id === 'eraser') {
         const orbitR = s.radius * this.getAreaMult();
@@ -3081,7 +3979,12 @@ export class SurvivorEngine {
       this.spawnTimer =
         this.finalBossSpawned && !this.stage.isEndless
           ? 1.5
-          : Math.max(0.22, (1.22 - mins * 0.12 - this.stage.difficulty * 0.05) * (isBell ? 0.65 : 1));
+          : Math.max(
+              0.16,
+              (1.22 - mins * 0.12 - this.stage.difficulty * 0.05) *
+                (isBell ? 0.65 : 1) *
+                (this.hasMod('doubleSwarm') ? 0.67 : 1)
+            );
     }
 
     // Stage Final Boss & Irregular Mid-Boss Spawner (Endless loops bosses forever!)
@@ -3130,6 +4033,10 @@ export class SurvivorEngine {
       const moveMult = (e.isBoss ? Math.max(0.75, e.slowFactor) : e.slowFactor) * bellSpeedMult;
 
       if (e.isBoss) {
+        if (e.frozenTimer && e.frozenTimer > 0) {
+          e.frozenTimer = Math.max(0, e.frozenTimer - dt);
+          continue;
+        }
         if (e.tauntTimer > 0) {
           e.tauntTimer = Math.max(0, e.tauntTimer - dt);
         } else {
@@ -3154,10 +4061,26 @@ export class SurvivorEngine {
               e.bossKind === 'auntie' ||
               e.bossKind === 'principal')
           ) {
+            const dashSpd = e.phase2 ? 640 : 540;
             e.dashTimer = 0.54;
-            e.dashVx = Math.cos(e.telegraphAngle) * 540;
-            e.dashVy = Math.sin(e.telegraphAngle) * 540;
+            e.dashVx = Math.cos(e.telegraphAngle) * dashSpd;
+            e.dashVy = Math.sin(e.telegraphAngle) * dashSpd;
             this.audio.play('bossDash');
+            if (e.phase2) {
+              for (let k = 0; k < 8; k++) {
+                const a = (k * Math.PI * 2) / 8;
+                this.enemyBullets.push({
+                  x: e.x,
+                  y: e.y,
+                  vx: Math.cos(a) * 230,
+                  vy: Math.sin(a) * 230,
+                  radius: 7,
+                  damage: 14,
+                  life: 2.8,
+                  color: e.color,
+                });
+              }
+            }
           }
         } else if (e.dashTimer > 0) {
           e.dashTimer -= dt;
@@ -3188,7 +4111,78 @@ export class SurvivorEngine {
           e.attackTimer -= dt;
           if (e.attackTimer <= 0) {
             const bMeta = BOSS_MAP[e.bossKind!];
-            e.attackTimer = bMeta.attackInterval;
+            e.attackTimer = e.phase2 ? bMeta.attackInterval * 0.75 : bMeta.attackInterval;
+            if (e.phase2) {
+              const aimP2 = Math.atan2(dy, dx);
+              if (e.bossKind === 'homeroom' || e.bossKind === 'science') {
+                for (let dIdx = 0; dIdx < 4; dIdx++) {
+                  const da = Math.PI / 4 + (dIdx * Math.PI) / 2;
+                  for (const spd of [190, 260, 330]) {
+                    this.enemyBullets.push({
+                      x: e.x,
+                      y: e.y,
+                      vx: Math.cos(da) * spd,
+                      vy: Math.sin(da) * spd,
+                      radius: 8,
+                      damage: 15,
+                      life: 2.8,
+                      color: '#ef4444',
+                    });
+                  }
+                }
+              } else if (e.bossKind === 'instructor') {
+                for (const off of [-0.28, 0.28]) {
+                  this.beams.push({
+                    x: e.x,
+                    y: e.y,
+                    angle: aimP2 + off,
+                    length: 620,
+                    width: 24,
+                    telegraph: 0.85,
+                    fireTimer: 0.35,
+                    damage: 20,
+                    hitPlayer: false,
+                  });
+                }
+              } else if (e.bossKind === 'dean') {
+                for (let k = 0; k < 4; k++) {
+                  const sa = (k * Math.PI) / 2;
+                  this.spawnRegularEnemy('runner', {
+                    x: clamp(this.player.x + Math.cos(sa) * 260, 40, WORLD_W - 40),
+                    y: clamp(this.player.y + Math.sin(sa) * 260, 40, WORLD_H - 40),
+                  });
+                }
+              } else if (e.bossKind === 'principal') {
+                for (let k = 0; k < 18; k++) {
+                  const a = (k * Math.PI * 2) / 18 + this.time * 0.8;
+                  this.enemyBullets.push({
+                    x: e.x,
+                    y: e.y,
+                    vx: Math.cos(a) * 265,
+                    vy: Math.sin(a) * 265,
+                    radius: 8,
+                    damage: 17,
+                    life: 3.1,
+                    color: '#facc15',
+                  });
+                }
+                this.spawnImpact('ring', e.x, e.y, 0, 220, '#facc15', 0.42);
+              } else if (e.bossKind === 'monitor' || e.bossKind === 'auntie') {
+                for (let k = 0; k < 8; k++) {
+                  const a = (k * Math.PI * 2) / 8 + this.time * 0.5;
+                  this.enemyBullets.push({
+                    x: e.x,
+                    y: e.y,
+                    vx: Math.cos(a) * 250,
+                    vy: Math.sin(a) * 250,
+                    radius: 7,
+                    damage: 15,
+                    life: 2.8,
+                    color: e.color,
+                  });
+                }
+              }
+            }
             if (e.bossKind === 'bully') {
               e.telegraphTimer = 0.85;
               e.telegraphAngle = Math.atan2(dy, dx);
@@ -3363,22 +4357,67 @@ export class SurvivorEngine {
           }
         }
       } else {
+        if (e.frozenTimer && e.frozenTimer > 0) {
+          e.frozenTimer = Math.max(0, e.frozenTimer - dt);
+          e.vx = 0;
+          e.vy = 0;
+          continue;
+        }
         if (e.stunTimer > 0) {
           e.stunTimer = Math.max(0, e.stunTimer - dt);
           e.vx = 0;
           e.vy = 0;
           e.x += e.knockX * dt;
           e.y += e.knockY * dt;
+        } else if (e.confusedTimer && e.confusedTimer > 0) {
+          e.confusedTimer = Math.max(0, e.confusedTimer - dt);
+          const victim = this.enemies.find((o) => o.id !== e.id && Math.hypot(o.x - e.x, o.y - e.y) < 340);
+          if (victim) {
+            const vdx = victim.x - e.x;
+            const vdy = victim.y - e.y;
+            const vd = Math.hypot(vdx, vdy) || 1;
+            e.vx = (vdx / vd) * e.speed * 1.3;
+            e.vy = (vdy / vd) * e.speed * 1.3;
+            e.x += e.vx * dt;
+            e.y += e.vy * dt;
+            if (vd < e.radius + victim.radius + 6 && e.eraserHitCooldown <= 0) {
+              e.eraserHitCooldown = 0.45;
+              this.damageEnemy(victim, 32 * this.getDamageMult(), (vdx / vd) * 240, (vdy / vd) * 240);
+            }
+          }
         } else {
+        let onWax = false;
+        for (const ob of this.obstacles) {
+          if (ob.kind === 'waxfloor' && e.x >= ob.x && e.x <= ob.x + ob.w && e.y >= ob.y && e.y <= ob.y + ob.h) {
+            onWax = true;
+            break;
+          }
+        }
+        const waxMult = onWax ? 1.55 : 1;
         if (e.kind === 'shooter' && d < 280) {
-          e.vx = -nx * e.speed * 0.2 * moveMult;
-          e.vy = -ny * e.speed * 0.2 * moveMult;
+          e.vx = -nx * e.speed * 0.2 * moveMult * waxMult;
+          e.vy = -ny * e.speed * 0.2 * moveMult * waxMult;
         } else {
-          e.vx = nx * e.speed * moveMult;
-          e.vy = ny * e.speed * moveMult;
+          e.vx = nx * e.speed * moveMult * waxMult;
+          e.vy = ny * e.speed * moveMult * waxMult;
         }
         e.x += (e.vx + e.knockX) * dt;
         e.y += (e.vy + e.knockY) * dt;
+        if (onWax && e.eraserHitCooldown <= 0) {
+          for (const other of this.enemies) {
+            if (other.id === e.id || other.isBoss) continue;
+            const ox = e.x - other.x;
+            const oy = e.y - other.y;
+            const od = Math.hypot(ox, oy);
+            if (od > 0.1 && od < e.radius + other.radius + 2) {
+              e.eraserHitCooldown = 0.45;
+              this.damageEnemy(e, 28 * this.getDamageMult(), (ox / od) * 220, (oy / od) * 220);
+              this.damageEnemy(other, 28 * this.getDamageMult(), -(ox / od) * 220, -(oy / od) * 220);
+              this.spawnFloatText(e.x, e.y - 20, '💫 打滑互撞！', '#38bdf8', 15);
+              break;
+            }
+          }
+        }
 
         // Springpad bounces regular enemies away!
         for (const ob of this.obstacles) {
@@ -3982,6 +5021,22 @@ export class SurvivorEngine {
         maxCooldown: this.player.jumpMaxCooldown,
         airborne: this.player.jumpZ > 0,
       },
+      ultimate: {
+        name: CHARACTER_ULTIMATES[this.characterId].name,
+        icon: CHARACTER_ULTIMATES[this.characterId].icon,
+        cooldown: this.ultCooldown,
+        maxCooldown: this.ultMaxCooldown,
+        activeTimer: this.ultActiveTimer,
+      },
+      activeSynergies: [...this.activeSynergies],
+      activeChallengeMods: [...this.activeChallengeMods],
+      perfectDodgeCrit: this.perfectDodgeCrit,
+      blackMarket: this.blackMarket
+        ? {
+            timeLeft: this.blackMarket.timeLeft,
+            offersLeft: this.blackMarket.offers.filter((o) => !o.bought).length,
+          }
+        : null,
       muted: this.audio.isMuted(),
       bgmMuted: this.audio.isBgmMuted(),
     };
@@ -4051,6 +5106,11 @@ export class SurvivorEngine {
         this.phase === 'menu' ||
         this.phase === 'shop' ||
         (this.phase === 'settings' && this.settingsReturnPhase === 'menu'),
+      pet: this.pet,
+      blackMarket: this.blackMarket,
+      bookDrops: this.bookDrops,
+      ultActiveTimer: this.ultActiveTimer,
+      perfectDodgeCrit: this.perfectDodgeCrit,
     });
 
     this.hudAccum += dt;
